@@ -2,22 +2,18 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebas
 import { getAuth } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
 import { getFirestore } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 
-// Ganti nilai di bawah dengan konfigurasi asli project Firebase kamu saat sudah siap
 export const firebaseConfig = {
-  apiKey: "",
-  authDomain: "",
-  projectId: "",
-  storageBucket: "",
-  messagingSenderId: "",
-  appId: ""
+  apiKey: "AIzaSyAL7Hvt-Yhb8egbaXnenj6trGm54uWnfbY",
+  authDomain: "surveypay-6d284.firebaseapp.com",
+  projectId: "surveypay-6d284",
+  storageBucket: "surveypay-6d284.firebasestorage.app",
+  messagingSenderId: "306797221968",
+  appId: "1:306797221968:web:62d628bd8c3a0da4501955",
+  measurementId: "G-VM0ED7E3VJ"
 };
 
-export const isFirebaseConfigured = Boolean(
-  firebaseConfig.apiKey &&
-  firebaseConfig.projectId &&
-  firebaseConfig.appId
-);
+export const isFirebaseConfigured = true;
 
-export const app = isFirebaseConfigured ? initializeApp(firebaseConfig) : null;
-export const auth = isFirebaseConfigured ? getAuth(app) : null;
-export const db = isFirebaseConfigured ? getFirestore(app) : null;
+export const app = initializeApp(firebaseConfig);
+export const auth = getAuth(app);
+export const db = getFirestore(app);
