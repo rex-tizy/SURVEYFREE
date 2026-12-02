@@ -1,0 +1,214 @@
+import { db, isFirebaseConfigured } from "./firebaseConfig.js";
+import {
+  collection,
+  addDoc,
+  query,
+  where,
+  getDocs,
+  doc,
+  updateDoc,
+  increment,
+  serverTimestamp
+} from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+import { getDemoUser, setDemoUser } from "./auth.js";
+
+const MIN_WITHDRAW = 100000;
+const DEMO_WD_KEY = "surveypoin_demo_wd";
+
+export function formatRupiah(num = 0) {
+  const safe = Number(num) || 0;
+  return "Rp" + safe.toLocaleString("id-ID");
+}
+
+function getDemoWithdrawals(uid) {
+  try {
+    const all = JSON.parse(localStorage.getItem(DEMO_WD_KEY) || "[]");
+    return all.filter((item) => item.uid === uid);
+  } catch {
+    return [];
+  }
+}
+
+function saveDemoWithdrawal(entry) {
+  const all = JSON.parse(localStorage.getItem(DEMO_WD_KEY) || "[]");
+  all.unshift(entry);
+  localStorage.setItem(DEMO_WD_KEY, JSON.stringify(all));
+}
+
+function statusBadge(status) {
+  const st = (status || "pending").toLowerCase();
+  if (st === "approved") {
+    return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">approved</span>`;
+  }
+  if (st === "rejected") {
+    return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">rejected</span>`;
+  }
+  return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-skysoft text-slate-900">pending</span>`;
+}
+
+export function renderWithdrawProgress(saldo) {
+  const current = Number(saldo) || 0;
+  const remaining = Math.max(0, MIN_WITHDRAW - current);
+  const pct = Math.min(100, Math.round((current / MIN_WITHDRAW) * 100));
+
+  const remEl = document.getElementById("wdRemainingText");
+  const barEl = document.getElementById("wdProgressBar");
+  const curEl = document.getElementById("wdCurrentSaldoLabel");
+
+  if (remEl) {
+    remEl.textContent =
+      remaining > 0
+        ? `Tambah ${formatRupiah(remaining)} lagi untuk bisa menarik saldo`
+        : "Saldo sudah memenuhi batas minimal penarikan!";
+  }
+  if (barEl) barEl.style.width = `${pct}%`;
+  if (curEl) curEl.textContent = `Saldo: ${formatRupiah(current)}`;
+}
+
+export async function loadWithdrawHistory(uid) {
+  const listEl = document.getElementById("withdrawHistoryList");
+  if (!listEl) return;
+
+  let items = [];
+
+  if (!isFirebaseConfigured) {
+    items = getDemoWithdrawals(uid);
+  } else {
+    try {
+      const q = query(collection(db, "withdrawals"), where("uid", "==", uid));
+      const snap = await getDocs(q);
+      snap.forEach((d) => items.push({ id: d.id, ...d.data() }));
+      items.sort((a, b) => {
+        const ta = a.created_at?.seconds || 0;
+        const tb = b.created_at?.seconds || 0;
+        return tb - ta;
+      });
+    } catch (err) {
+      listEl.innerHTML = `<p class="text-xs text-rose-700">Gagal memuat riwayat: ${err.code || err.message}</p>`;
+      return;
+    }
+  }
+
+  if (!items.length) {
+    listEl.innerHTML = `<p class="text-xs text-slate-500">Belum ada riwayat penarikan.</p>`;
+    return;
+  }
+
+  listEl.innerHTML = items
+    .map((it) => {
+      const nominal = Number(it.nominal ?? it.jumlah_poin ?? 0);
+      return `
+        <div class="p-3.5 rounded-2xl bg-skypale/70 border border-skysoft/80 flex items-center justify-between gap-3">
+          <div>
+            <div class="text-sm font-bold text-slate-900">${formatRupiah(nominal)}</div>
+            <div class="text-xs text-slate-600">${it.metode || "-"} • ${it.tujuan || "-"}</div>
+            ${it.catatan ? `<div class="text-[11px] text-slate-500 mt-0.5">${it.catatan}</div>` : ""}
+          </div>
+          <div>${statusBadge(it.status)}</div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
+  let selectedMethod = "DANA";
+
+  document.querySelectorAll(".wd-method-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedMethod = btn.dataset.method;
+      document.querySelectorAll(".wd-method-btn").forEach((b) => {
+        const active = b.dataset.method === selectedMethod;
+        b.className = active
+          ? "wd-method-btn p-3.5 rounded-2xl border-2 border-skydeep bg-skysoft/35 text-left transition"
+          : "wd-method-btn p-3.5 rounded-2xl border border-skysoft/80 bg-skypale/50 text-left transition";
+      });
+    });
+  });
+
+  renderWithdrawProgress(userData.saldo ?? userData.poin ?? 0);
+  loadWithdrawHistory(userData.uid);
+
+  const form = document.getElementById("withdrawForm");
+  if (!form) return;
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const amount = Number(document.getElementById("wdAmount").value);
+    const target = document.getElementById("wdTarget").value.trim();
+    const currentSaldo = Number(userData.saldo ?? userData.poin ?? 0);
+
+    if (!amount || amount < MIN_WITHDRAW) {
+      onNotify(`Minimal penarikan adalah ${formatRupiah(MIN_WITHDRAW)}.`, "error");
+      return;
+    }
+    if (amount > currentSaldo) {
+      onNotify("Saldo kamu belum mencukupi untuk jumlah penarikan ini.", "error");
+      return;
+    }
+    if (!target) {
+      onNotify("Nomor akun atau rekening tujuan wajib diisi.", "error");
+      return;
+    }
+
+    if (!isFirebaseConfigured) {
+      const nextSaldo = currentSaldo - amount;
+      const nextTotalWd = (Number(userData.total_wd) || 0) + amount;
+      const updated = { ...userData, saldo: nextSaldo, poin: nextSaldo, total_wd: nextTotalWd };
+      setDemoUser(updated);
+      saveDemoWithdrawal({
+        id: "demo-" + Date.now(),
+        uid: userData.uid,
+        metode: selectedMethod,
+        tujuan: target,
+        nominal: amount,
+        jumlah_poin: amount,
+        status: "pending",
+        catatan: "Menunggu proses (mode awal)"
+      });
+      form.reset();
+      onBalanceUpdated(updated);
+      renderWithdrawProgress(nextSaldo);
+      await loadWithdrawHistory(userData.uid);
+      onNotify("Pengajuan tarik dana tersimpan dengan status pending.", "success");
+      return;
+    }
+
+    try {
+      await addDoc(collection(db, "withdrawals"), {
+        uid: userData.uid,
+        nama: userData.nama || "",
+        email: userData.email || "",
+        metode: selectedMethod,
+        tujuan: target,
+        nominal: amount,
+        jumlah_poin: amount,
+        status: "pending",
+        catatan: "",
+        created_at: serverTimestamp()
+      });
+
+      await updateDoc(doc(db, "users", userData.uid), {
+        saldo: increment(-amount),
+        poin: increment(-amount),
+        total_wd: increment(amount)
+      });
+
+      const nextSaldo = currentSaldo - amount;
+      const updated = {
+        ...userData,
+        saldo: nextSaldo,
+        poin: nextSaldo,
+        total_wd: (Number(userData.total_wd) || 0) + amount
+      };
+
+      form.reset();
+      onBalanceUpdated(updated);
+      renderWithdrawProgress(nextSaldo);
+      await loadWithdrawHistory(userData.uid);
+      onNotify("Pengajuan tarik dana berhasil dikirim (status: pending).", "success");
+    } catch (err) {
+      onNotify(`Gagal mengajukan penarikan: ${err.code || err.message}`, "error");
+    }
+  });
+}
