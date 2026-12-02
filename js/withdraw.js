@@ -188,11 +188,15 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
         created_at: serverTimestamp()
       });
 
-      await updateDoc(doc(db, "users", userData.uid), {
-        saldo: increment(-amount),
-        poin: increment(-amount),
-        total_wd: increment(amount)
-      });
+      await setDoc(
+  doc(db, "users", userData.uid),
+  {
+    saldo: increment(-amount),
+    poin: increment(-amount),
+    total_wd: increment(amount)
+  },
+  { merge: true }
+);
 
       const nextSaldo = currentSaldo - amount;
       const updated = {
