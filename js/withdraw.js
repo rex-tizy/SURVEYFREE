@@ -175,7 +175,16 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
     const targetInput = document.getElementById("wdTarget");
     const amount = Math.floor(Number(amountInput?.value || 0));
     const target = String(targetInput?.value || "").trim();
-    const currentSaldo = Number(currentUser.saldo ?? currentUser.poin ?? initialSaldo ?? 0);
+
+    const saldoCandidates = [
+      Number(currentUser?.saldo),
+      Number(currentUser?.poin),
+      Number(activeUser?.saldo),
+      Number(activeUser?.poin),
+      initialSaldo
+    ].filter((n) => Number.isFinite(n) && n > 0);
+
+    const currentSaldo = saldoCandidates.length ? Math.max(...saldoCandidates) : 0;
 
     if (!amount || amount < MIN_WITHDRAW) {
       showMessage(onNotify, `Minimal penarikan adalah ${formatRupiah(MIN_WITHDRAW)}.`, "error");
@@ -230,8 +239,8 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
 
       await addDoc(collection(db, "withdrawals"), {
         uid,
-        nama: currentUser.nama || "",
-        email: currentUser.email || "",
+        nama: currentUser.nama || activeUser.nama || "",
+        email: currentUser.email || activeUser.email || "",
         metode: selectedMethod,
         tujuan: target,
         nominal: amount,
@@ -257,7 +266,7 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
         uid,
         saldo: nextSaldo,
         poin: nextSaldo,
-        total_wd: (Number(currentUser.total_wd) || 0) + amount
+        total_wd: (Number(currentUser.total_wd || activeUser.total_wd) || 0) + amount
       };
 
       form.reset();
