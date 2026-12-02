@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SurveyPoin — Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            skysoft: "#ADD8E6",
+            skydeep: "#0284C7",
+            skydark: "#0369A1",
+            skypale: "#F0F9FF"
+          }
+        }
+      }
+    };
+  </script>
+</head>
+<body class="min-h-screen bg-skypale text-slate-900 pb-24">
+  <!-- Top Bar -->
+  <header class="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-skysoft/70 px-4 py-3.5">
+    <div class="max-w-md mx-auto flex items-center justify-between gap-3">
+      <div>
+        <h1 id="pageTitle" class="text-lg font-bold text-slate-900">Beranda</h1>
+        <p id="userGreeting" class="text-xs text-slate-500">Memuat akun...</p>
+      </div>
+      <button
+        id="btnLogout"
+        type="button"
+        class="px-3.5 py-2 rounded-xl bg-skysoft/60 hover:bg-skysoft text-slate-900 text-xs font-semibold border border-skysoft transition"
+      >
+        Logout
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="max-w-md mx-auto px-4 pt-4 space-y-4">
+    <!-- Global Alert -->
+    <div id="dashAlert" class="hidden p-3 rounded-2xl text-xs font-medium"></div>
+
+    <!-- TAB 1: BERANDA -->
+    <section id="view-home" class="space-y-4">
+      <!-- Kartu Saldo -->
+      <div class="rounded-3xl bg-white border border-skysoft p-5 shadow-sm">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-semibold uppercase tracking-wide text-slate-500">Saldo Tersedia</span>
+          <span class="px-2.5 py-1 rounded-full bg-skysoft text-slate-900 text-[11px] font-bold">
+            Target WD Rp100.000
+          </span>
+        </div>
+        <div id="saldoText" class="text-3xl font-extrabold text-slate-900">Rp0</div>
+        <p id="poinSubText" class="text-xs text-slate-500 mt-1">Poin: 0 • Total WD: Rp0</p>
+
+        <div class="mt-4">
+          <div class="w-full h-2.5 rounded-full bg-skypale border border-skysoft/70 overflow-hidden">
+            <div id="homeProgressBar" class="h-full bg-skydeep rounded-full transition-all duration-300" style="width: 0%"></div>
+          </div>
+          <div class="flex justify-between text-[11px] text-slate-500 mt-1.5">
+            <span id="homeProgressLabel">0% menuju penarikan</span>
+            <span>Rp100.000</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Kartu Survei Unggulan -->
+      <div class="rounded-3xl bg-white border border-skysoft/80 p-5 shadow-sm">
+        <div class="flex items-center justify-between gap-2 mb-3">
+          <span class="px-2.5 py-1 rounded-full bg-skysoft/60 text-slate-800 text-xs font-semibold">
+            3 menit
+          </span>
+          <span class="px-2.5 py-1 rounded-full bg-skysoft text-slate-900 text-xs font-bold">
+            Rating Tertinggi
+          </span>
+        </div>
+        <div class="text-2xl font-extrabold text-slate-900 mb-1">Rp4.032</div>
+        <p class="text-xs text-slate-500 mb-4">Survei singkat harian untuk menambah saldo akunmu.</p>
+        <button
+          id="btnStartSurvey"
+          type="button"
+          class="w-full py-3 rounded-2xl bg-skysoft hover:bg-[#99CCE0] text-slate-900 font-bold text-sm border border-skydeep/20 transition"
+        >
+          Mulai Survei
+        </button>
+      </div>
+
+      <!-- Kartu Game / Tugas -->
+      <div class="rounded-3xl bg-white border border-skysoft/80 p-5 shadow-sm">
+        <p class="text-xs font-semibold text-slate-500 mb-1">Main game & selesaikan misi</p>
+        <div class="text-xl font-extrabold text-slate-900 mb-3">Dapatkan hingga Rp350.596</div>
+        <button
+          id="btnGoGame"
+          type="button"
+          class="w-full py-3 rounded-2xl bg-skysoft hover:bg-[#99CCE0] text-slate-900 font-bold text-sm border border-skydeep/20 transition"
+        >
+          Temukan Game
+        </button>
+      </div>
+    </section>
+
+    <!-- TAB 2: REFERRAL -->
+    <section id="view-referral" class="space-y-4 hidden">
+      <div class="rounded-3xl bg-white border border-skysoft p-5 shadow-sm text-center">
+        <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-skysoft text-slate-900 font-bold text-lg mb-3">
+          +10%
+        </div>
+        <h2 class="text-lg font-bold text-slate-900">Undang Teman</h2>
+        <p class="text-xs text-slate-600 mt-1">
+          Ajak teman bergabung dan dapatkan bonus dari setiap aktivitas temanmu.
+        </p>
+
+        <div class="grid grid-cols-2 gap-3 mt-5 text-center">
+          <div class="p-3.5 rounded-2xl bg-skypale border border-skysoft/70">
+            <div id="refBonusText" class="text-base font-extrabold text-slate-900">Rp0</div>
+            <div class="text-[11px] text-slate-500 mt-0.5">Total dari teman</div>
+          </div>
+          <div class="p-3.5 rounded-2xl bg-skypale border border-skysoft/70">
+            <div id="refCountText" class="text-base font-extrabold text-slate-900">0 teman</div>
+            <div class="text-[11px] text-slate-500 mt-0.5">Bergabung</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="rounded-3xl bg-white border border-skysoft p-5 shadow-sm">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500 text-center">
+          Kode Undangan Pribadi Anda
+        </p>
+        <div id="referralCodeBox" class="mt-2 py-3 px-4 rounded-2xl bg-skypale border border-skysoft text-center text-xl font-extrabold tracking-widest text-slate-900">
+          SP-MEMBER
+        </div>
+        <button
+          id="btnCopyReferral"
+          type="button"
+          class="w-full mt-4 py-3 rounded-2xl bg-skysoft hover:bg-[#99CCE0] text-slate-900 font-bold text-sm border border-skydeep/20 transition"
+        >
+          Salin Kode & Tautan
+        </button>
+      </div>
+    </section>
+
+    <!-- TAB 3: GAME -->
+    <section id="view-game" class="space-y-4 hidden">
+      <div class="rounded-3xl bg-skysoft/45 border border-skysoft p-5 shadow-sm">
+        <div class="text-xs font-semibold text-slate-600">Saldo Aktif</div>
+        <div id="gameSaldoText" class="text-2xl font-extrabold text-slate-900 mt-0.5">Rp0</div>
+        <div class="mt-4 p-3.5 rounded-2xl bg-white border border-skysoft/80 flex items-center justify-between text-xs">
+          <span class="font-semibold text-slate-600">Kurs penukaran poin</span>
+          <span class="font-bold text-slate-900">100 Poin = Rp1.000</span>
+        </div>
+        <p class="text-xs text-slate-600 mt-4 leading-relaxed">
+          Pilih misi atau game ringan untuk menambah saldo sebelum melakukan penarikan dana.
+        </p>
+        <button
+          id="btnExploreGame"
+          type="button"
+          class="w-full mt-4 py-3 rounded-2xl bg-skysoft hover:bg-[#99CCE0] text-slate-900 font-bold text-sm border border-skydeep/30 transition"
+        >
+          Jelajahi Game
+        </button>
+      </div>
+    </section>
+
+    <!-- TAB 4: TARIK DANA (WITHDRAWAL) -->
+    <section id="view-withdraw" class="space-y-4 hidden">
+      <!-- Progress Target WD -->
+      <div class="rounded-3xl bg-white border border-skysoft p-5 shadow-sm">
+        <p id="wdRemainingText" class="text-sm font-bold text-slate-900">
+          Tambah Rp100.000 lagi untuk bisa menarik saldo
+        </p>
+        <div class="mt-3">
+          <div class="w-full h-2.5 rounded-full bg-skypale border border-skysoft/70 overflow-hidden">
+            <div id="wdProgressBar" class="h-full bg-skydeep rounded-full transition-all duration-300" style="width: 0%"></div>
+          </div>
+          <div class="flex justify-between text-[11px] text-slate-500 mt-1.5">
+            <span id="wdCurrentSaldoLabel">Saldo: Rp0</span>
+            <span>Min. Rp100.000</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pilihan Metode 2 Kolom -->
+      <div class="rounded-3xl bg-white border border-skysoft p-5 shadow-sm">
+        <h2 class="text-sm font-bold text-slate-900 mb-3">Pilih Metode Pencairan</h2>
+        <div id="methodGrid" class="grid grid-cols-2 gap-2.5">
+          <button type="button" data-method="DANA" class="wd-method-btn p-3.5 rounded-2xl border-2 border-skydeep bg-skysoft/35 text-left transition">
+            <div class="text-sm font-bold text-slate-900">DANA</div>
+            <div class="text-[11px] text-slate-600">E-Wallet</div>
+          </button>
+          <button type="button" data-method="GoPay" class="wd-method-btn p-3.5 rounded-2xl border border-skysoft/80 bg-skypale/50 text-left transition">
+            <div class="text-sm font-bold text-slate-900">GoPay</div>
+            <div class="text-[11px] text-slate-600">E-Wallet</div>
+          </button>
+          <button type="button" data-method="OVO" class="wd-method-btn p-3.5 rounded-2xl border border-skysoft/80 bg-skypale/50 text-left transition">
+            <div class="text-sm font-bold text-slate-900">OVO</div>
+            <div class="text-[11px] text-slate-600">E-Wallet</div>
+          </button>
+          <button type="button" data-method="Bank BRI" class="wd-method-btn p-3.5 rounded-2xl border border-skysoft/80 bg-skypale/50 text-left transition">
+            <div class="text-sm font-bold text-slate-900">Bank BRI</div>
+            <div class="text-[11px] text-slate-600">Transfer Bank</div>
+          </button>
+        </div>
+
+        <!-- Form Pengajuan WD -->
+        <form id="withdrawForm" class="mt-4 space-y-3">
+          <div>
+            <label for="wdAmount" class="block text-xs font-semibold text-slate-700 mb-1">
+              Jumlah Penarikan (Rp)
+            </label>
+            <input
+              id="wdAmount"
+              type="number"
+              min="1000"
+              step="100"
+              required
+              placeholder="Contoh: 100000"
+              class="w-full px-4 py-2.5 rounded-xl bg-skypale/60 border border-skysoft focus:outline-none focus:ring-2 focus:ring-skydeep text-sm"
+            />
+          </div>
+          <div>
+            <label for="wdTarget" class="block text-xs font-semibold text-slate-700 mb-1">
+              Nomor Akun / Rekening Tujuan
+            </label>
+            <input
+              id="wdTarget"
+              type="text"
+              required
+              placeholder="Contoh: 081234567890"
+              class="w-full px-4 py-2.5 rounded-xl bg-skypale/60 border border-skysoft focus:outline-none focus:ring-2 focus:ring-skydeep text-sm"
+            />
+          </div>
+          <button
+            type="submit"
+            class="w-full py-3 rounded-2xl bg-skysoft hover:bg-[#99CCE0] text-slate-900 font-bold text-sm border border-skydeep/20 transition"
+          >
+            Ajukan Tarik Dana
+          </button>
+        </form>
+      </div>
+
+      <!-- Riwayat Status WD -->
+      <div class="rounded-3xl bg-white border border-skysoft p-5 shadow-sm">
+        <h2 class="text-sm font-bold text-slate-900 mb-3">Riwayat Tarik Dana</h2>
+        <div id="withdrawHistoryList" class="space-y-2.5">
+          <p class="text-xs text-slate-500">Belum ada riwayat penarikan.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Bottom Navigation Bar (4 Tab) -->
+  <nav class="fixed bottom-0 inset-x-0 z-20 bg-white border-t border-skysoft px-2 py-2">
+    <div class="max-w-md mx-auto grid grid-cols-4 gap-1">
+      <button
+        type="button"
+        data-tab="home"
+        class="nav-tab flex flex-col items-center justify-center py-1.5 px-2 rounded-2xl bg-skysoft text-slate-900 transition"
+      >
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z" />
+        </svg>
+        <span class="text-[11px] font-bold mt-0.5">Beranda</span>
+      </button>
+
+      <button
+        type="button"
+        data-tab="referral"
+        class="nav-tab flex flex-col items-center justify-center py-1.5 px-2 rounded-2xl text-slate-600 hover:bg-skypale transition"
+      >
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M17 20v-2a4 4 0 00-4-4H7a4 4 0 00-4 4v2m18 0v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
+        </svg>
+        <span class="text-[11px] font-semibold mt-0.5">Referral</span>
+      </button>
+
+      <button
+        type="button"
+        data-tab="game"
+        class="nav-tab flex flex-col items-center justify-center py-1.5 px-2 rounded-2xl text-slate-600 hover:bg-skypale transition"
+      >
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 12h4m-2-2v4m7-1h.01M18 11h.01M7 6h10a4 4 0 014 4v4a4 4 0 01-4 4H7a4 4 0 01-4-4v-4a4 4 0 014-4z" />
+        </svg>
+        <span class="text-[11px] font-semibold mt-0.5">Game</span>
+      </button>
+
+      <button
+        type="button"
+        data-tab="withdraw"
+        class="nav-tab flex flex-col items-center justify-center py-1.5 px-2 rounded-2xl text-slate-600 hover:bg-skypale transition"
+      >
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-2.21 0-4 .895-4 2s1.79 2 4 2 4 .895 4 2-1.79 2-4 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+        <span class="text-[11px] font-semibold mt-0.5">Tarik Dana</span>
+      </button>
+    </div>
+  </nav>
+
+  <script>
+    const tabTitles = {
+      home: "Beranda",
+      referral: "Undang Teman",
+      game: "Game & Misi",
+      withdraw: "Tarik Dana"
+    };
+
+    window.switchDashboardTab = function switchDashboardTab(tabName) {
+      const targetTab = tabTitles[tabName] ? tabName : "home";
+
+      document.querySelectorAll("main > section[id^='view-']").forEach((sec) => {
+        sec.classList.toggle("hidden", sec.id !== `view-${targetTab}`);
+      });
+
+      document.querySelectorAll(".nav-tab").forEach((btn) => {
+        const active = btn.dataset.tab === targetTab;
+        btn.className = active
+          ? "nav-tab flex flex-col items-center justify-center py-1.5 px-2 rounded-2xl bg-skysoft text-slate-900 transition"
+          : "nav-tab flex flex-col items-center justify-center py-1.5 px-2 rounded-2xl text-slate-600 hover:bg-skypale transition";
+        const label = btn.querySelector("span");
+        if (label) {
+          label.className = active ? "text-[11px] font-bold mt-0.5" : "text-[11px] font-semibold mt-0.5";
+        }
+      });
+
+      const titleEl = document.getElementById("pageTitle");
+      if (titleEl) titleEl.textContent = tabTitles[targetTab];
+    };
+
+    document.querySelectorAll(".nav-tab").forEach((btn) => {
+      btn.addEventListener("click", () => window.switchDashboardTab(btn.dataset.tab));
+    });
+
+    document.getElementById("btnGoGame")?.addEventListener("click", () => {
+      window.switchDashboardTab("game");
+    });
+  </script>
+  <script type="module" src="./js/dashboardApp.js"></script>
+</body>
+</html>
