@@ -1,0 +1,194 @@
+import { auth, db, isFirebaseConfigured } from "./firebaseConfig.js";
+import {
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged,
+  updateProfile
+} from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
+import {
+  doc,
+  setDoc,
+  getDoc,
+  serverTimestamp
+} from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+
+const DEMO_SESSION_KEY = "surveypoin_demo_user";
+
+function showAuthAlert(message, type = "info") {
+  const box = document.getElementById("alertBox");
+  if (!box) return;
+
+  const styles = {
+    error: "bg-rose-100 text-rose-800 border border-rose-300",
+    success: "bg-emerald-100 text-emerald-800 border border-emerald-300",
+    info: "bg-skypale text-slate-800 border border-skysoft"
+  };
+
+  box.className = `mb-4 p-3 rounded-xl text-xs font-medium ${styles[type] || styles.info}`;
+  box.textContent = message;
+  box.classList.remove("hidden");
+}
+
+function getDemoUser() {
+  try {
+    return JSON.parse(localStorage.getItem(DEMO_SESSION_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function setDemoUser(userData) {
+  if (!userData) {
+    localStorage.removeItem(DEMO_SESSION_KEY);
+  } else {
+    localStorage.setItem(DEMO_SESSION_KEY, JSON.stringify(userData));
+  }
+}
+
+// Pasang listener form jika berada di halaman index.html
+const registerForm = document.getElementById("registerForm");
+if (registerForm) {
+  if (!isFirebaseConfigured) {
+    showAuthAlert("Mode awal Vercel aktif (Firebase belum dikonfigurasi). Kamu bisa tes masuk atau daftar dulu.", "info");
+  }
+
+  registerForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const nama = document.getElementById("regName").value.trim();
+    const email = document.getElementById("regEmail").value.trim();
+    const password = document.getElementById("regPassword").value;
+
+    if (!isFirebaseConfigured) {
+      setDemoUser({
+        uid: "demo-" + Date.now(),
+        nama,
+        email,
+        poin: 0,
+        saldo: 0,
+        total_wd: 0,
+        status_akun: "aktif"
+      });
+      window.location.href = "./dashboard.html";
+      return;
+    }
+
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      await updateProfile(cred.user, { displayName: nama });
+
+      await setDoc(doc(db, "users", cred.user.uid), {
+        uid: cred.user.uid,
+        nama,
+        email,
+        poin: 0,
+        saldo: 0,
+        total_wd: 0,
+        status_akun: "aktif",
+        created_at: serverTimestamp()
+      });
+
+      showAuthAlert("Akun berhasil dibuat! Mengalihkan...", "success");
+      window.location.href = "./dashboard.html";
+    } catch (err) {
+      showAuthAlert(`Gagal daftar: ${err.code || err.message}`, "error");
+    }
+  });
+}
+
+const loginForm = document.getElementById("loginForm");
+if (loginForm) {
+  loginForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = document.getElementById("loginEmail").value.trim();
+    const password = document.getElementById("loginPassword").value;
+
+    if (!isFirebaseConfigured) {
+      const fallbackName = email.split("@")[0] || "Member";
+      setDemoUser({
+        uid: "demo-member",
+        nama: fallbackName,
+        email,
+        poin: 0,
+        saldo: 0,
+        total_wd: 0,
+        status_akun: "aktif"
+      });
+      window.location.href = "./dashboard.html";
+      return;
+    }
+
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      const snap = await getDoc(doc(db, "users", cred.user.uid));
+      const data = snap.exists() ? snap.data() : null;
+
+      if (data && data.status_akun === "banned") {
+        await signOut(auth);
+        showAuthAlert("Akun ini diblokir.", "error");
+        return;
+      }
+
+      window.location.href = "./dashboard.html";
+    } catch (err) {
+      showAuthAlert(`Gagal masuk: ${err.code || err.message}`, "error");
+    }
+  });
+}
+
+export function watchSession(onReady) {
+  if (!isFirebaseConfigured) {
+    const demo = getDemoUser() || {
+      uid: "demo-member",
+      nama: "Member",
+      email: "member@surveypoin.local",
+      poin: 0,
+      saldo: 0,
+      total_wd: 0,
+      status_akun: "aktif"
+    };
+    setDemoUser(demo);
+    onReady(demo);
+    return;
+  }
+
+  onAuthStateChanged(auth, async (user) => {
+    if (!user) {
+      window.location.href = "./index.html";
+      return;
+    }
+
+    const snap = await getDoc(doc(db, "users", user.uid));
+    const userData = snap.exists()
+      ? snap.data()
+      : {
+          uid: user.uid,
+          nama: user.displayName || "Member",
+          email: user.email,
+          poin: 0,
+          saldo: 0,
+          total_wd: 0,
+          status_akun: "aktif"
+        };
+
+    if (userData.status_akun === "banned") {
+      await signOut(auth);
+      window.location.href = "./index.html";
+      return;
+    }
+
+    onReady(userData);
+  });
+}
+
+export async function logoutUser() {
+  if (!isFirebaseConfigured) {
+    setDemoUser(null);
+    window.location.href = "./index.html";
+    return;
+  }
+  await signOut(auth);
+  window.location.href = "./index.html";
+}
+
+export { getDemoUser, setDemoUser };
