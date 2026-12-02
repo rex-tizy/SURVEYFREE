@@ -1,4 +1,3 @@
-import { db, isFirebaseConfigured } from "./firebaseConfig.js";
 import {
   collection,
   addDoc,
@@ -6,10 +5,11 @@ import {
   where,
   getDocs,
   doc,
-  updateDoc,
+  setDoc,
   increment,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+
 import { getDemoUser, setDemoUser } from "./auth.js";
 
 const MIN_WITHDRAW = 100000;
