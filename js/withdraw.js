@@ -1,4 +1,4 @@
-import { db, isFirebaseConfigured } from "./firebaseConfig.js";
+import { auth, db, isFirebaseConfigured } from "./firebaseConfig.js";
 import {
   collection,
   addDoc,
@@ -87,7 +87,7 @@ function getCreatedAtMs(val) {
 
 export async function loadWithdrawHistory(uid) {
   const listEl = document.getElementById("withdrawHistoryList");
-  if (!listEl) return;
+  if (!listEl || !uid) return;
 
   let items = [];
 
@@ -128,7 +128,10 @@ export async function loadWithdrawHistory(uid) {
 }
 
 export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
-  const activeUser = userData || getDemoUser() || {};
+  const activeUser = isFirebaseConfigured
+    ? { ...(userData || {}), uid: userData?.uid || auth.currentUser?.uid || "" }
+    : (userData || getDemoUser() || {});
+
   let selectedMethod = "DANA";
   let isSubmitting = false;
 
@@ -164,8 +167,17 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
     }
     if (isSubmitting) return;
 
-    const currentUser = getDemoUser() || activeUser || {};
-    const uid = currentUser.uid || activeUser.uid;
+    const fbUser = isFirebaseConfigured ? auth.currentUser : null;
+    const currentUser = isFirebaseConfigured
+      ? {
+          ...activeUser,
+          uid: activeUser.uid || fbUser?.uid || "",
+          nama: activeUser.nama || fbUser?.displayName || "",
+          email: activeUser.email || fbUser?.email || ""
+        }
+      : (getDemoUser() || activeUser || {});
+
+    const uid = currentUser.uid || (isFirebaseConfigured ? fbUser?.uid : getDemoUser()?.uid) || "";
     if (!uid) {
       showMessage(onNotify, "Sesi pengguna tidak ditemukan. Silakan login ulang.", "error");
       return;
@@ -239,8 +251,8 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
 
       await addDoc(collection(db, "withdrawals"), {
         uid,
-        nama: currentUser.nama || activeUser.nama || "",
-        email: currentUser.email || activeUser.email || "",
+        nama: currentUser.nama || "",
+        email: currentUser.email || "",
         metode: selectedMethod,
         tujuan: target,
         nominal: amount,
@@ -266,7 +278,7 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
         uid,
         saldo: nextSaldo,
         poin: nextSaldo,
-        total_wd: (Number(currentUser.total_wd || activeUser.total_wd) || 0) + amount
+        total_wd: (Number(currentUser.total_wd) || 0) + amount
       };
 
       form.reset();
