@@ -65,6 +65,15 @@ export function renderWithdrawProgress(saldo) {
   if (curEl) curEl.textContent = `Saldo: ${formatRupiah(current)}`;
 }
 
+function getCreatedAtMs(val) {
+  if (!val) return Date.now();
+  if (typeof val.toMillis === "function") return val.toMillis();
+  if (typeof val.seconds === "number") return val.seconds * 1000;
+  if (typeof val === "number") return val;
+  const parsed = Date.parse(val);
+  return Number.isNaN(parsed) ? Date.now() : parsed;
+}
+
 export async function loadWithdrawHistory(uid) {
   const listEl = document.getElementById("withdrawHistoryList");
   if (!listEl) return;
@@ -78,11 +87,7 @@ export async function loadWithdrawHistory(uid) {
       const q = query(collection(db, "withdrawals"), where("uid", "==", uid));
       const snap = await getDocs(q);
       snap.forEach((d) => items.push({ id: d.id, ...d.data() }));
-      items.sort((a, b) => {
-        const ta = a.created_at?.seconds || 0;
-        const tb = b.created_at?.seconds || 0;
-        return tb - ta;
-      });
+      items.sort((a, b) => getCreatedAtMs(b.created_at) - getCreatedAtMs(a.created_at));
     } catch (err) {
       listEl.innerHTML = `<p class="text-xs text-rose-700">Gagal memuat riwayat: ${err.code || err.message}</p>`;
       return;
@@ -189,14 +194,14 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
       });
 
       await setDoc(
-  doc(db, "users", userData.uid),
-  {
-    saldo: increment(-amount),
-    poin: increment(-amount),
-    total_wd: increment(amount)
-  },
-  { merge: true }
-);
+        doc(db, "users", userData.uid),
+        {
+          saldo: increment(-amount),
+          poin: increment(-amount),
+          total_wd: increment(amount)
+        },
+        { merge: true }
+      );
 
       const nextSaldo = currentSaldo - amount;
       const updated = {
