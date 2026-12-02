@@ -46,10 +46,29 @@ function setDemoUser(userData) {
   }
 }
 
+function normalizeUserData(rawData, fallbackUser) {
+  const base = {
+    uid: fallbackUser?.uid || "",
+    nama: fallbackUser?.displayName || fallbackUser?.nama || "Member",
+    email: fallbackUser?.email || "",
+    poin: 0,
+    saldo: 0,
+    total_wd: 0,
+    status_akun: "aktif"
+  };
+
+  const merged = rawData ? { ...base, ...rawData } : base;
+  merged.uid = rawData?.uid || fallbackUser?.uid || merged.uid || "";
+  return merged;
+}
+
 const registerForm = document.getElementById("registerForm");
 if (registerForm) {
   if (!isFirebaseConfigured) {
-    showAuthAlert("Mode awal Vercel aktif (Firebase belum dikonfigurasi). Kamu bisa tes masuk atau daftar dulu.", "info");
+    showAuthAlert(
+      "Mode awal Vercel aktif (Firebase belum dikonfigurasi). Kamu bisa tes masuk atau daftar dulu.",
+      "info"
+    );
   }
 
   registerForm.addEventListener("submit", async (e) => {
@@ -140,15 +159,11 @@ if (loginForm) {
 
 export function watchSession(onReady) {
   if (!isFirebaseConfigured) {
-    const demo = getDemoUser() || {
+    const demo = normalizeUserData(getDemoUser(), {
       uid: "demo-member",
       nama: "Member",
-      email: "member@surveypoin.local",
-      poin: 0,
-      saldo: 0,
-      total_wd: 0,
-      status_akun: "aktif"
-    };
+      email: "member@surveypoin.local"
+    });
     setDemoUser(demo);
     onReady(demo);
     return;
@@ -161,18 +176,18 @@ export function watchSession(onReady) {
     }
 
     setDemoUser(null);
-    const snap = await getDoc(doc(db, "users", user.uid));
-    const userData = snap.exists()
-      ? snap.data()
-      : {
-          uid: user.uid,
-          nama: user.displayName || "Member",
-          email: user.email,
-          poin: 0,
-          saldo: 0,
-          total_wd: 0,
-          status_akun: "aktif"
-        };
+
+    let rawData = null;
+    try {
+      const snap = await getDoc(doc(db, "users", user.uid));
+      if (snap.exists()) {
+        rawData = snap.data();
+      }
+    } catch (err) {
+      console.error("Gagal membaca profil user di Firestore:", err);
+    }
+
+    const userData = normalizeUserData(rawData, user);
 
     if (userData.status_akun === "banned") {
       await signOut(auth);
