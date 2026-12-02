@@ -46,7 +46,6 @@ function setDemoUser(userData) {
   }
 }
 
-// Pasang listener form jika berada di halaman index.html
 const registerForm = document.getElementById("registerForm");
 if (registerForm) {
   if (!isFirebaseConfigured) {
@@ -76,6 +75,7 @@ if (registerForm) {
     try {
       const cred = await createUserWithEmailAndPassword(auth, email, password);
       await updateProfile(cred.user, { displayName: nama });
+      setDemoUser(null);
 
       await setDoc(doc(db, "users", cred.user.uid), {
         uid: cred.user.uid,
@@ -120,6 +120,8 @@ if (loginForm) {
 
     try {
       const cred = await signInWithEmailAndPassword(auth, email, password);
+      setDemoUser(null);
+
       const snap = await getDoc(doc(db, "users", cred.user.uid));
       const data = snap.exists() ? snap.data() : null;
 
@@ -158,6 +160,7 @@ export function watchSession(onReady) {
       return;
     }
 
+    setDemoUser(null);
     const snap = await getDoc(doc(db, "users", user.uid));
     const userData = snap.exists()
       ? snap.data()
@@ -182,8 +185,8 @@ export function watchSession(onReady) {
 }
 
 export async function logoutUser() {
+  setDemoUser(null);
   if (!isFirebaseConfigured) {
-    setDemoUser(null);
     window.location.href = "./index.html";
     return;
   }
