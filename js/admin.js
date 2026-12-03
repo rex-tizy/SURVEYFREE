@@ -13,7 +13,7 @@ import {
   increment,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
-import { settleReferralBonusOnApprove } from "./features.js";
+import { settleReferralBonusOnApprove, recordPointHistory } from "./features.js";
 
 const ADMIN_EMAILS = ["rnaklon@gmail.com"];
 
@@ -85,6 +85,13 @@ export async function updateWithdrawalStatus(wdId, nextStatus, catatan = "") {
       },
       { merge: true }
     );
+
+    await recordPointHistory(uid, {
+      type: "withdraw_refund",
+      title: "Pengembalian Dana WD Ditolak",
+      note: cleanNote || "Saldo & poin dikembalikan oleh admin",
+      amount
+    });
   }
 
   // Catat total_wd & proses bonus referral 10% saat status menjadi "approved"
