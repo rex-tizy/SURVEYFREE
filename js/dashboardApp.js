@@ -1,16 +1,28 @@
 import { watchSession, logoutUser } from "./auth.js";
-import { initWithdrawSection, formatRupiah } from "./withdraw.js";
+import { initWithdrawSection, renderWithdrawProgress, formatRupiah } from "./withdraw.js";
 import { isFirebaseConfigured } from "./firebaseConfig.js";
 import {
+  DEFAULT_MISSIONS,
   subscribeUserRealtime,
   applyReferralCode,
-  getReferralCode
+  getReferralCode,
+  claimDailyBonus,
+  claimMissionReward,
+  getCompletedMissionIds
 } from "./features.js";
 
 const TARGET_WD = 100000;
+const QUICK_SURVEY_MISSION = {
+  id: "quick-survey-featured",
+  title: "Survei Unggulan Beranda",
+  desc: "Survei singkat 3 menit dari kartu beranda.",
+  reward: 25000
+};
+
 let currentUser = null;
 let unsubscribeUser = null;
 let withdrawController = null;
+let completedMissionIds = new Set();
 
 function showDashAlert(message, type = "info") {
   const box = document.getElementById("dashAlert");
@@ -40,6 +52,102 @@ function showReferralMsg(message, type = "info") {
   el.className = `text-xs font-medium ${styles[type] || styles.info}`;
   el.textContent = message;
   el.classList.remove("hidden");
+}
+
+function formatRemainingTime(ms = 0) {
+  const totalMinutes = Math.max(1, Math.ceil(ms / 60000));
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours > 0) return `${hours} jam ${mins} menit`;
+  return `${mins} menit`;
+}
+
+function syncSurveyButtonState() {
+  const btn = document.getElementById("btnStartSurvey");
+  if (!btn) return;
+  const done = completedMissionIds.has(QUICK_SURVEY_MISSION.id);
+  btn.disabled = done;
+  btn.textContent = done ? "Survei Selesai (+Rp25.000 Diklaim)" : "Mulai Survei";
+}
+
+function renderMissionsList() {
+  const container = document.getElementById("missionsList");
+  if (!container) return;
+
+  container.innerHTML = DEFAULT_MISSIONS.map((mission) => {
+    const isDone = completedMissionIds.has(mission.id);
+    return `
+      <div class="p-4 rounded-2xl bg-skypale/70 border border-skysoft/80 space-y-2.5">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <div class="text-sm font-bold text-slate-900">${mission.title}</div>
+            <p class="text-xs text-slate-600 mt-0.5">${mission.desc}</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full bg-skysoft text-slate-900 text-xs font-bold whitespace-nowrap">
+            +${formatRupiah(mission.reward)}
+          </span>
+        </div>
+        <button
+          type="button"
+          data-mission-id="${mission.id}"
+          ${isDone ? "disabled" : ""}
+          class="claim-mission-btn w-full py-2.5 rounded-xl text-xs font-bold border transition ${
+            isDone
+              ? "bg-emerald-100 text-emerald-800 border-emerald-300 cursor-default"
+              : "bg-skysoft hover:bg-[#99CCE0] text-slate-900 border-skydeep/20"
+          }"
+        >
+          ${isDone ? "Sudah Diklaim" : "Selesaikan & Klaim Hadiah"}
+        </button>
+      </div>
+    `;
+  }).join("");
+
+  container.querySelectorAll(".claim-mission-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const missionId = btn.dataset.missionId;
+      const mission = DEFAULT_MISSIONS.find((m) => m.id === missionId);
+      if (!mission || !currentUser?.uid) return;
+
+      btn.disabled = true;
+      const origText = btn.textContent;
+      btn.textContent = "Memproses...";
+
+      try {
+        const res = await claimMissionReward(currentUser.uid, mission);
+        if (res.alreadyClaimed) {
+          completedMissionIds.add(mission.id);
+          renderMissionsList();
+          showDashAlert("Misi ini sudah pernah diklaim sebelumnya.", "info");
+          return;
+        }
+
+        completedMissionIds.add(mission.id);
+        const nextSaldo = Number(currentUser.saldo ?? currentUser.poin ?? 0) + res.reward;
+        const nextPoin = Number(currentUser.poin ?? nextSaldo) + res.reward;
+        updateUserUI({ saldo: nextSaldo, poin: nextPoin });
+        renderWithdrawProgress(nextSaldo);
+        withdrawController?.syncUser({ saldo: nextSaldo, poin: nextPoin });
+        renderMissionsList();
+        showDashAlert(`Misi selesai! Bonus ${formatRupiah(res.reward)} masuk ke saldo.`, "success");
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = origText;
+        showDashAlert(`Gagal klaim misi: ${err?.code || err?.message}`, "error");
+      }
+    });
+  });
+}
+
+async function refreshMissionsState(uid) {
+  if (!uid) return;
+  try {
+    completedMissionIds = await getCompletedMissionIds(uid);
+  } catch (err) {
+    console.warn("[Dashboard] Gagal memuat misi selesai:", err);
+  }
+  syncSurveyButtonState();
+  renderMissionsList();
 }
 
 function updateUserUI(userData) {
@@ -121,7 +229,7 @@ document.getElementById("btnApplyReferral")?.addEventListener("click", async () 
     const res = await applyReferralCode(currentUser.uid, rawCode);
     if (res.applied) {
       if (input) input.value = "";
-      showReferralMsg("Kode berhasil terhubung! Kamu akan memberi bonus 10% ke teman saat menarik dana.", "success");
+      showReferralMsg("Kode berhasil terhubung! Temanmu akan mendapat 10% bonus saat kamu menarik dana.", "success");
       showDashAlert("Kode referral berhasil dipakai!", "success");
     } else {
       showReferralMsg(res.reason || "Kode referral tidak dapat digunakan.", "error");
@@ -133,12 +241,71 @@ document.getElementById("btnApplyReferral")?.addEventListener("click", async () 
   }
 });
 
-document.getElementById("btnStartSurvey")?.addEventListener("click", () => {
-  showDashAlert("Fitur survei akan dihubungkan setelah integrasi database aktif.", "info");
+document.getElementById("btnStartSurvey")?.addEventListener("click", async () => {
+  if (!currentUser?.uid) return;
+  const btn = document.getElementById("btnStartSurvey");
+  if (btn) btn.disabled = true;
+
+  try {
+    const res = await claimMissionReward(currentUser.uid, QUICK_SURVEY_MISSION);
+    completedMissionIds.add(QUICK_SURVEY_MISSION.id);
+    if (res.alreadyClaimed) {
+      syncSurveyButtonState();
+      showDashAlert("Survei unggulan ini sudah kamu klaim hari ini.", "info");
+      return;
+    }
+
+    const nextSaldo = Number(currentUser.saldo ?? currentUser.poin ?? 0) + res.reward;
+    const nextPoin = Number(currentUser.poin ?? nextSaldo) + res.reward;
+    updateUserUI({ saldo: nextSaldo, poin: nextPoin });
+    renderWithdrawProgress(nextSaldo);
+    withdrawController?.syncUser({ saldo: nextSaldo, poin: nextPoin });
+    syncSurveyButtonState();
+    showDashAlert(`Survei selesai! Kamu mendapat ${formatRupiah(res.reward)}.`, "success");
+  } catch (err) {
+    syncSurveyButtonState();
+    showDashAlert(`Gagal menyelesaikan survei: ${err?.code || err?.message}`, "error");
+  }
 });
 
-document.getElementById("btnExploreGame")?.addEventListener("click", () => {
-  showDashAlert("Daftar game & misi akan dihubungkan pada tahap berikutnya.", "info");
+document.getElementById("btnClaimDaily")?.addEventListener("click", async () => {
+  if (!currentUser?.uid) return;
+  const btn = document.getElementById("btnClaimDaily");
+  const statusEl = document.getElementById("dailyBonusStatus");
+  if (btn) btn.disabled = true;
+
+  try {
+    const res = await claimDailyBonus(currentUser.uid, 10000);
+    if (res.reward <= 0 && res.remainingMs > 0) {
+      const waitText = formatRemainingTime(res.remainingMs);
+      if (statusEl) {
+        statusEl.textContent = `Bonus harian sudah diklaim. Klaim lagi dalam ${waitText}.`;
+      }
+      if (btn) btn.disabled = false;
+      showDashAlert(`Bonus harian bisa diklaim lagi dalam ${waitText}.`, "info");
+      return;
+    }
+
+    const nextSaldo = Number(currentUser.saldo ?? currentUser.poin ?? 0) + res.reward;
+    const nextPoin = Number(currentUser.poin ?? nextSaldo) + res.reward;
+    updateUserUI({ saldo: nextSaldo, poin: nextPoin });
+    renderWithdrawProgress(nextSaldo);
+    withdrawController?.syncUser({ saldo: nextSaldo, poin: nextPoin });
+    if (statusEl) {
+      statusEl.textContent = "Bonus harian Rp10.000 sudah masuk! Tersedia lagi dalam 24 jam.";
+    }
+    if (btn) btn.disabled = false;
+    showDashAlert(`Bonus harian ${formatRupiah(res.reward)} berhasil diklaim!`, "success");
+  } catch (err) {
+    if (btn) btn.disabled = false;
+    showDashAlert(`Gagal klaim bonus harian: ${err?.code || err?.message}`, "error");
+  }
+});
+
+document.getElementById("btnExploreGame")?.addEventListener("click", async () => {
+  if (!currentUser?.uid) return;
+  await refreshMissionsState(currentUser.uid);
+  showDashAlert("Daftar misi diperbarui.", "info");
 });
 
 watchSession((userData) => {
@@ -152,6 +319,7 @@ watchSession((userData) => {
   };
 
   updateUserUI(normalized);
+  refreshMissionsState(normalized.uid);
 
   if (typeof unsubscribeUser === "function") {
     unsubscribeUser();
