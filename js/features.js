@@ -1,4 +1,5 @@
 import { db, isFirebaseConfigured } from "./firebaseConfig.js";
+import { APP_CONFIG } from "./config.js";
 import {
   doc,
   runTransaction,
@@ -6,13 +7,12 @@ import {
   addDoc,
   getDoc,
   getDocs,
-  setDoc,
   onSnapshot,
   query,
   orderBy,
   limit,
   serverTimestamp
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 
 export const SURVEY_CONFIG = {
   featuredSurvey: {
@@ -149,7 +149,7 @@ export async function getCompletedMissionIds(uid) {
   return set;
 }
 
-async function appendPointHistory(uid, entry) {
+export async function recordPointHistory(uid, entry = {}) {
   const record = {
     title: entry.title || "Aktivitas Poin",
     amount: Number(entry.amount) || 0,
@@ -173,6 +173,56 @@ async function appendPointHistory(uid, entry) {
     console.error("[Features] Gagal menyimpan point_history:", err);
     return { item: record, error: err };
   }
+}
+
+export async function settleReferralBonusOnApprove(referredUid, withdrawAmount, wdId = "") {
+  const rate = Number(APP_CONFIG.referralWithdrawRate ?? 0.1);
+  const bonus = Math.max(0, Math.round((Number(withdrawAmount) || 0) * rate));
+  if (!isFirebaseConfigured || !db || !referredUid || bonus <= 0) {
+    return { bonus: 0, referrerUid: null };
+  }
+
+  const referredUserRef = doc(db, "users", referredUid);
+  const referredSnap = await getDoc(referredUserRef);
+  if (!referredSnap.exists()) {
+    return { bonus: 0, referrerUid: null };
+  }
+
+  const referredData = referredSnap.data() || {};
+  const referrerUid = String(referredData.referred_by || "").trim();
+  if (!referrerUid || referrerUid === referredUid) {
+    return { bonus: 0, referrerUid: null };
+  }
+
+  const referrerRef = doc(db, "users", referrerUid);
+
+  await runTransaction(db, async (tx) => {
+    const refSnap = await tx.get(referrerRef);
+    if (!refSnap.exists()) return;
+    const refData = refSnap.data() || {};
+    const curSaldo = Number(refData.saldo ?? refData.poin ?? 0);
+    const curPoin = Number(refData.poin ?? curSaldo);
+    const curRefBonus = Number(refData.referral_bonus ?? 0);
+
+    tx.set(
+      referrerRef,
+      {
+        saldo: curSaldo + bonus,
+        poin: curPoin + bonus,
+        referral_bonus: curRefBonus + bonus
+      },
+      { merge: true }
+    );
+  });
+
+  await recordPointHistory(referrerUid, {
+    type: "referral_bonus",
+    title: "Bonus Referral 10%",
+    note: `Dari WD disetujui (${referredData.nama || referredUid})${wdId ? ` #${wdId.slice(-6)}` : ""}`,
+    amount: bonus
+  });
+
+  return { bonus, referrerUid };
 }
 
 export async function applyReferralCode(currentUid, rawCode) {
@@ -265,8 +315,6 @@ export async function applyReferralCode(currentUid, rawCode) {
 }
 
 export async function claimDailyBonus(uid, completedSet = null) {
-  const rewardDefault = SURVEY_CONFIG.dailyBonus.defaultReward;
-
   if (!isFirebaseConfigured || !db || !uid) {
     const setToCheck = completedSet || new Set();
     if (!hasCompletedAnySurvey(setToCheck)) {
@@ -274,7 +322,7 @@ export async function claimDailyBonus(uid, completedSet = null) {
     }
     const nextStreak = 1;
     const reward = getDailyStreakReward(1);
-    const { item, error } = await appendPointHistory(uid, {
+    const { item, error } = await recordPointHistory(uid, {
       title: "Bonus Harian (Hari ke-1)",
       amount: reward,
       type: "daily_bonus",
@@ -331,7 +379,7 @@ export async function claimDailyBonus(uid, completedSet = null) {
     return { reward: 0, remainingMs, historyItem: null, historyError: null };
   }
 
-  const { item, error } = await appendPointHistory(uid, {
+  const { item, error } = await recordPointHistory(uid, {
     title: `Bonus Harian (Hari ke-${cycleDayValue})`,
     amount: grantedReward,
     type: "daily_bonus",
@@ -354,7 +402,7 @@ export async function claimMissionReward(uid, mission) {
   const missionTitle = mission?.title || "Hadiah Misi";
 
   if (!isFirebaseConfigured || !db || !uid) {
-    const { item, error } = await appendPointHistory(uid, {
+    const { item, error } = await recordPointHistory(uid, {
       title: missionTitle,
       amount: reward,
       type: "mission",
@@ -399,7 +447,7 @@ export async function claimMissionReward(uid, mission) {
     return { reward: 0, alreadyClaimed: true, historyItem: null, historyError: null };
   }
 
-  const { item, error } = await appendPointHistory(uid, {
+  const { item, error } = await recordPointHistory(uid, {
     title: missionTitle,
     amount: reward,
     type: "mission",
@@ -431,7 +479,7 @@ export async function saveProfileSurveyAndClaim(uid, surveyData, reward = 20000)
   };
 
   if (!isFirebaseConfigured || !db || !uid) {
-    const { item, error } = await appendPointHistory(uid, {
+    const { item, error } = await recordPointHistory(uid, {
       title: missionTitle,
       amount: safeReward,
       type: "profile_survey",
@@ -509,7 +557,7 @@ export async function saveProfileSurveyAndClaim(uid, surveyData, reward = 20000)
     };
   }
 
-  const { item, error } = await appendPointHistory(uid, {
+  const { item, error } = await recordPointHistory(uid, {
     title: missionTitle,
     amount: safeReward,
     type: "profile_survey",
