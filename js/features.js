@@ -4,6 +4,7 @@ import {
   getDoc,
   setDoc,
   updateDoc,
+  addDoc,
   collection,
   getDocs,
   onSnapshot,
@@ -74,6 +75,10 @@ function toMillis(val) {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
+function formatRupiahSafe(val = 0) {
+  return "Rp" + Math.max(0, Number(val) || 0).toLocaleString("id-ID");
+}
+
 export function normalizeReferralCode(rawCode = "") {
   return String(rawCode || "")
     .toUpperCase()
@@ -85,6 +90,47 @@ export function getReferralCode(uid = "") {
   if (!clean) return "SPMEMBER";
   const tail = clean.slice(-6);
   return ("SP" + tail).toUpperCase();
+}
+
+export async function recordPointHistory(uid, entry = {}) {
+  const amount = Number(entry?.amount) || 0;
+  const title = String(entry?.title || "Aktivitas Poin").trim();
+  const type = String(entry?.type || "info").trim();
+  const note = String(entry?.note || "").trim();
+
+  if (!isFirebaseConfigured || !uid || amount === 0) return;
+
+  try {
+    await addDoc(collection(db, "users", uid, "point_history"), {
+      type,
+      title,
+      note,
+      amount,
+      created_at: serverTimestamp()
+    });
+  } catch (err) {
+    console.warn("[Features] Gagal mencatat riwayat poin:", err?.code || err?.message);
+  }
+}
+
+export function subscribePointHistory(uid, onUpdate) {
+  if (!isFirebaseConfigured || !uid) return () => {};
+
+  const refCol = collection(db, "users", uid, "point_history");
+  return onSnapshot(
+    refCol,
+    (snap) => {
+      const rows = [];
+      snap.forEach((d) => rows.push({ id: d.id, ...d.data() }));
+      rows.sort((a, b) => toMillis(b.created_at) - toMillis(a.created_at));
+      if (typeof onUpdate === "function") {
+        onUpdate(rows);
+      }
+    },
+    (err) => {
+      console.warn("[Features] Gagal memantau riwayat poin:", err?.code || err?.message);
+    }
+  );
 }
 
 export function subscribeUserRealtime(uid, onUpdate) {
@@ -142,6 +188,13 @@ export async function claimMissionReward(uid, mission) {
   await updateDoc(doc(db, "users", uid), {
     poin: increment(reward),
     saldo: increment(reward)
+  });
+
+  await recordPointHistory(uid, {
+    type: "mission",
+    title: mission.title || "Penyelesaian Survei/Misi",
+    note: "Hadiah misi masuk ke saldo & poin",
+    amount: reward
   });
 
   return { reward, alreadyClaimed: false };
@@ -202,6 +255,13 @@ export async function saveProfileSurveyAndClaim(uid, profileSurvey, reward = 200
     saldo: increment(safeReward)
   });
 
+  await recordPointHistory(uid, {
+    type: "profile_survey",
+    title: "Survei Profil Responden",
+    note: "Data profil demografi tersimpan & bonus harian terbuka",
+    amount: safeReward
+  });
+
   return { reward: safeReward, alreadyClaimed: false, profileSurvey: cleanPayload };
 }
 
@@ -260,6 +320,13 @@ export async function claimDailyBonus(uid, knownCompletedIds = null) {
     last_daily_claim: serverTimestamp()
   });
 
+  await recordPointHistory(uid, {
+    type: "daily_bonus",
+    title: `Bonus Harian (Hari ke-${nextStreak})`,
+    note: "Klaim bonus harian setelah menyelesaikan survei",
+    amount
+  });
+
   return { reward: amount, remainingMs: 0, surveyRequired: false, nextStreak };
 }
 
@@ -286,8 +353,6 @@ export async function applyReferralCode(userUid, rawCode) {
     return { applied: false, reason: "Tidak bisa memakai kode referral milik sendiri." };
   }
 
-  // Dengan rules ketat per owner, pencocokan penuh lintas koleksi users sebaiknya diproses backend/admin.
-  // Menyimpan kode referral yang dimasukkan pada dokumen milik user sendiri agar bisa diverifikasi saat WD di-approve admin.
   if (!normalizedInput.startsWith("SP") || normalizedInput.length < 4) {
     return { applied: false, reason: "Format kode referral tidak valid (contoh: SP-ABC123)." };
   }
@@ -359,6 +424,13 @@ export async function settleReferralBonusOnApprove(withdrawerUid, withdrawAmount
     },
     { merge: true }
   );
+
+  await recordPointHistory(referrerUid, {
+    type: "referral_bonus",
+    title: "Bonus Referral 10%",
+    note: `Dari penarikan dana teman yang disetujui (${formatRupiahSafe(amount)})`,
+    amount: bonus
+  });
 
   if (wdDocId) {
     await updateDoc(doc(db, "withdrawals", wdDocId), {
