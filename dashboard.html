@@ -91,25 +91,28 @@
       <!-- Kartu Bonus Harian -->
       <div class="rounded-3xl bg-white border border-skysoft/80 p-5 shadow-sm">
         <div class="flex items-center justify-between gap-2 mb-2">
-          <span class="text-xs font-bold uppercase tracking-wide text-slate-500">Bonus Login Harian</span>
-          <span id="dailyBonusBadge" class="px-2.5 py-1 rounded-full bg-skysoft text-slate-900 text-xs font-bold">+Rp10.000</span>
+          <span id="dailyBonusDayLabel" class="text-xs font-bold uppercase tracking-wide text-slate-500">
+            Bonus Harian (Hari ke-1)
+          </span>
+          <span id="dailyBonusBadge" class="px-2.5 py-1 rounded-full bg-skysoft text-slate-900 text-xs font-bold">+Rp500</span>
         </div>
         <p id="dailyBonusStatus" class="text-xs text-slate-600 mb-3">
-          Klaim bonus harian setiap 24 jam sekali untuk mempercepat target penarikan.
+          Selesaikan minimal 1 survei terlebih dahulu untuk membuka klaim bonus harian (Hari 1–6: Rp500, Hari ke-7: Rp1.000).
         </p>
         <button
           id="btnClaimDaily"
           type="button"
-          class="w-full py-3 rounded-2xl bg-skysoft hover:bg-[#99CCE0] text-slate-900 font-bold text-sm border border-skydeep/20 transition"
+          disabled
+          class="w-full py-3 rounded-2xl bg-slate-200 text-slate-500 font-bold text-sm border border-slate-300 transition cursor-not-allowed"
         >
-          Klaim Bonus Harian
+          Selesaikan Survei Dulu
         </button>
       </div>
 
       <!-- Kartu Game / Tugas -->
       <div class="rounded-3xl bg-white border border-skysoft/80 p-5 shadow-sm">
         <p class="text-xs font-semibold text-slate-500 mb-1">Main game & selesaikan misi</p>
-        <div id="totalMissionsRewardText" class="text-xl font-extrabold text-slate-900 mb-3">Total Misi Tersedia: Rp70.000</div>
+        <div id="totalMissionsRewardText" class="text-xl font-extrabold text-slate-900 mb-3">Total Misi Tersedia: Rp65.000</div>
         <button
           id="btnGoGame"
           type="button"
