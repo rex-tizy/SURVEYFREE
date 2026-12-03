@@ -1,102 +1,140 @@
-import crypto from "node:crypto";
-import { initializeApp, cert, getApps } from "firebase-admin/app";
-import { getFirestore, FieldValue } from "firebase-admin/firestore";
+import { initializeApp, getApps } from "firebase/app";
+import {
+  getFirestore,
+  doc,
+  runTransaction,
+  collection,
+  addDoc,
+  serverTimestamp
+} from "firebase/firestore";
 
-function getAdminDb() {
-  if (!getApps().length) {
-    const rawCred = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-    if (!rawCred) {
-      throw new Error("FIREBASE_SERVICE_ACCOUNT_JSON belum dikonfigurasi.");
-    }
-    initializeApp({
-      credential: cert(JSON.parse(rawCred))
-    });
-  }
-  return getFirestore();
-}
+const firebaseConfig = {
+  apiKey: process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY,
+  authDomain: process.env.FIREBASE_AUTH_DOMAIN || process.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: process.env.FIREBASE_STORAGE_BUCKET || process.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID || process.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: process.env.FIREBASE_APP_ID || process.env.VITE_FIREBASE_APP_ID
+};
 
-function getProviderSecret(provider) {
-  const key = String(provider || "")
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, "_");
-  if (!key) return "";
-  return String(process.env[`SURVEY_SECRET_${key}`] || "").trim();
+const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+const db = getFirestore(app);
+
+function readPostbackPayload(req) {
+  const q = req.query || {};
+  const b = req.body && typeof req.body === "object" ? req.body : {};
+
+  return {
+    secret: String(b.secret || q.secret || req.headers["x-postback-secret"] || "").trim(),
+    uid: String(b.uid || b.user_id || q.uid || q.user_id || "").trim(),
+    txId: String(b.tx_id || b.transaction_id || b.conversion_id || q.tx_id || q.transaction_id || q.conversion_id || "").trim(),
+    provider: String(b.provider || q.provider || "Mitra Survei").trim(),
+    reward: Number(b.reward ?? b.amount ?? b.payout ?? q.reward ?? q.amount ?? q.payout ?? 0),
+    title: String(b.title || b.survey_name || q.title || q.survey_name || "").trim()
+  };
 }
 
 export default async function handler(req, res) {
-  const q = req.query || {};
-  const provider = String(q.provider || "default").trim().toLowerCase();
-  const transId = String(q.trans_id || q.tx_id || "").trim();
-  const uid = String(q.user_id || q.uid || "").trim();
-  const amount = Math.floor(Number(q.amount_local ?? q.amount ?? q.reward ?? 0));
-  const incomingHash = String(q.hash || q.sig || "").trim().toLowerCase();
-  const secret = getProviderSecret(provider);
-
-  if (!transId || !uid || !secret) {
-    return res.status(400).send("Invalid request");
+  if (req.method !== "GET" && req.method !== "POST") {
+    return res.status(405).json({ ok: false, error: "Method not allowed" });
   }
 
-  // Contoh verifikasi MD5(`${transId}-${secret}`); sesuaikan format hash jika provider memakai formula berbeda
-  const expectedMd5 = crypto
-    .createHash("md5")
-    .update(`${transId}-${secret}`)
-    .digest("hex")
-    .toLowerCase();
+  const expectedSecret = String(process.env.SURVEY_POSTBACK_SECRET || "").trim();
+  const payload = readPostbackPayload(req);
 
-  if (!incomingHash || incomingHash !== expectedMd5) {
-    return res.status(403).send("Invalid signature");
+  if (!expectedSecret) {
+    return res.status(500).json({
+      ok: false,
+      error: "SURVEY_POSTBACK_SECRET belum diatur di Environment Variables Vercel"
+    });
   }
 
-  if (amount <= 0) {
-    return res.status(200).send("OK");
+  if (!payload.secret || payload.secret !== expectedSecret) {
+    return res.status(401).json({ ok: false, error: "Unauthorized postback secret" });
   }
+
+  if (!payload.uid || !payload.txId) {
+    return res.status(400).json({ ok: false, error: "Parameter uid dan tx_id wajib ada" });
+  }
+
+  if (!Number.isFinite(payload.reward) || payload.reward <= 0 || payload.reward > 500000) {
+    return res.status(400).json({ ok: false, error: "Nominal reward tidak valid" });
+  }
+
+  const cleanTxId = payload.txId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const txDocRef = doc(db, "offerwall_transactions", cleanTxId);
+  const userDocRef = doc(db, "users", payload.uid);
+  const historyRef = collection(db, "users", payload.uid, "point_history");
 
   try {
-    const db = getAdminDb();
-    const docKey = `${provider}_${transId}`;
-    const txRef = db.collection("offerwall_transactions").doc(docKey);
-    const userRef = db.collection("users").doc(uid);
-    const histRef = userRef.collection("point_history").doc(docKey);
+    let alreadyProcessed = false;
+    let finalSaldo = 0;
 
-    await db.runTransaction(async (tx) => {
-      const txSnap = await tx.get(txRef);
-      if (txSnap.exists) return;
+    await runTransaction(db, async (tx) => {
+      const [txSnap, userSnap] = await Promise.all([tx.get(txDocRef), tx.get(userDocRef)]);
 
-      const uSnap = await tx.get(userRef);
-      const uData = uSnap.exists() ? uSnap.data() : {};
-      const curSaldo = Number(uData.saldo ?? uData.poin ?? 0);
-      const curPoin = Number(uData.poin ?? curSaldo);
+      if (txSnap.exists()) {
+        alreadyProcessed = true;
+        return;
+      }
 
-      tx.set(txRef, {
-        provider,
-        trans_id: transId,
-        uid,
-        amount,
-        created_at: FieldValue.serverTimestamp()
+      if (!userSnap.exists()) {
+        throw new Error("User tidak ditemukan");
+      }
+
+      const userData = userSnap.data() || {};
+      const curSaldo = Number(userData.saldo ?? userData.poin ?? 0);
+      const curPoin = Number(userData.poin ?? curSaldo);
+
+      finalSaldo = curSaldo + payload.reward;
+
+      tx.set(txDocRef, {
+        tx_id: payload.txId,
+        uid: payload.uid,
+        provider: payload.provider,
+        reward: payload.reward,
+        status: "credited",
+        created_at: serverTimestamp()
       });
 
       tx.set(
-        userRef,
+        userDocRef,
         {
-          saldo: curSaldo + amount,
-          poin: curPoin + amount
+          saldo: finalSaldo,
+          poin: curPoin + payload.reward
         },
         { merge: true }
       );
-
-      tx.set(histRef, {
-        type: "partner_survey",
-        title: `Survei Mitra (${provider})`,
-        note: `ID Transaksi: ${transId}`,
-        amount,
-        created_at: FieldValue.serverTimestamp()
-      });
     });
 
-    return res.status(200).send("OK");
+    if (alreadyProcessed) {
+      return res.status(200).json({
+        ok: true,
+        duplicate: true,
+        message: "Transaksi sudah pernah diproses"
+      });
+    }
+
+    await addDoc(historyRef, {
+      title: payload.title || `Survei ${payload.provider}`,
+      amount: payload.reward,
+      type: "external_survey",
+      note: `TX: ${payload.txId} (${payload.provider})`,
+      created_at: serverTimestamp()
+    });
+
+    return res.status(200).json({
+      ok: true,
+      uid: payload.uid,
+      tx_id: payload.txId,
+      reward: payload.reward,
+      saldo: finalSaldo
+    });
   } catch (err) {
-    console.error("[Survey Postback Error]:", err?.message || err);
-    return res.status(500).send("Server error");
+    console.error("[SurveyPostback] Error:", err);
+    return res.status(500).json({
+      ok: false,
+      error: err?.message || "Gagal memproses postback survei"
+    });
   }
 }
