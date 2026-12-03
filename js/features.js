@@ -87,19 +87,6 @@ export function getReferralCode(uid = "") {
   return ("SP" + tail).toUpperCase();
 }
 
-function getCandidateCodesForUser(uDocId, uData = {}) {
-  const codes = new Set();
-  if (uData.referral_code) {
-    codes.add(normalizeReferralCode(uData.referral_code));
-  }
-  const cleanUid = normalizeReferralCode(uDocId);
-  if (cleanUid) {
-    codes.add(normalizeReferralCode("SP" + cleanUid.slice(-6)));
-    codes.add(normalizeReferralCode("SP" + cleanUid.slice(0, 6)));
-  }
-  return codes;
-}
-
 export function subscribeUserRealtime(uid, onUpdate) {
   if (!isFirebaseConfigured || !uid) return () => {};
 
@@ -294,63 +281,73 @@ export async function applyReferralCode(userUid, rawCode) {
     return { applied: false, reason: "Akun ini sudah pernah memakai kode referral." };
   }
 
-  const myCodes = getCandidateCodesForUser(userUid, currentData);
-  if (myCodes.has(normalizedInput)) {
+  const ownCode = normalizeReferralCode(currentData.referral_code || getReferralCode(userUid));
+  if (ownCode && ownCode === normalizedInput) {
     return { applied: false, reason: "Tidak bisa memakai kode referral milik sendiri." };
   }
 
-  const usersSnap = await getDocs(collection(db, "users"));
-  let referrerDoc = null;
-
-  usersSnap.forEach((uDoc) => {
-    if (referrerDoc || uDoc.id === userUid) return;
-    const uData = uDoc.data() || {};
-    const candidateCodes = getCandidateCodesForUser(uDoc.id, uData);
-    if (candidateCodes.has(normalizedInput)) {
-      referrerDoc = uDoc;
-    }
-  });
-
-  if (!referrerDoc) {
-    return { applied: false, reason: "Kode referral tidak ditemukan." };
+  // Dengan rules ketat per owner, pencocokan penuh lintas koleksi users sebaiknya diproses backend/admin.
+  // Menyimpan kode referral yang dimasukkan pada dokumen milik user sendiri agar bisa diverifikasi saat WD di-approve admin.
+  if (!normalizedInput.startsWith("SP") || normalizedInput.length < 4) {
+    return { applied: false, reason: "Format kode referral tidak valid (contoh: SP-ABC123)." };
   }
 
-  const referrerUid = referrerDoc.id;
-  const referrerData = referrerDoc.data() || {};
-
   await updateDoc(currentUserRef, {
-    referred_by: referrerUid,
+    referred_code_input: normalizedInput,
     referral_claimed: true,
     referral_claimed_at: serverTimestamp()
   });
 
-  await updateDoc(doc(db, "users", referrerUid), {
-    referral_count: increment(1),
-    referral_code: referrerData.referral_code || getReferralCode(referrerUid)
-  });
-
-  return { applied: true, bonus: 0, referrerUid };
+  return { applied: true, bonus: 0, code: normalizedInput };
 }
 
-export async function rewardReferrerOnWithdraw(withdrawerUid, withdrawAmount) {
+// Dipanggil saat admin menyetujui (approve) penarikan dana
+export async function settleReferralBonusOnApprove(withdrawerUid, withdrawAmount, wdDocId = "") {
   const amount = Math.max(0, Number(withdrawAmount) || 0);
   if (!isFirebaseConfigured || !withdrawerUid || amount <= 0) {
-    return { bonus: 0, referrerUid: null };
+    return { bonus: 0, referrerUid: null, alreadySettled: false };
+  }
+
+  if (wdDocId) {
+    const wdRef = doc(db, "withdrawals", wdDocId);
+    const wdSnap = await getDoc(wdRef);
+    if (wdSnap.exists() && wdSnap.data()?.referral_rewarded === true) {
+      return {
+        bonus: Number(wdSnap.data()?.referral_bonus_amount || 0),
+        referrerUid: wdSnap.data()?.referrer_uid || null,
+        alreadySettled: true
+      };
+    }
   }
 
   const userSnap = await getDoc(doc(db, "users", withdrawerUid));
   if (!userSnap.exists()) {
-    return { bonus: 0, referrerUid: null };
+    return { bonus: 0, referrerUid: null, alreadySettled: false };
   }
 
-  const referrerUid = String(userSnap.data()?.referred_by || "").trim();
+  const userData = userSnap.data() || {};
+  let referrerUid = String(userData.referred_by || "").trim();
+  const targetCode = normalizeReferralCode(userData.referred_code_input || "");
+
+  if (!referrerUid && targetCode) {
+    const usersSnap = await getDocs(collection(db, "users"));
+    usersSnap.forEach((uDoc) => {
+      if (referrerUid || uDoc.id === withdrawerUid) return;
+      const uData = uDoc.data() || {};
+      const uCode = normalizeReferralCode(uData.referral_code || getReferralCode(uDoc.id));
+      if (uCode && uCode === targetCode) {
+        referrerUid = uDoc.id;
+      }
+    });
+  }
+
   if (!referrerUid || referrerUid === withdrawerUid) {
-    return { bonus: 0, referrerUid: null };
+    return { bonus: 0, referrerUid: null, alreadySettled: false };
   }
 
   const bonus = Math.floor(amount * REFERRAL_WITHDRAW_RATE);
   if (bonus <= 0) {
-    return { bonus: 0, referrerUid };
+    return { bonus: 0, referrerUid, alreadySettled: false };
   }
 
   await setDoc(
@@ -363,5 +360,14 @@ export async function rewardReferrerOnWithdraw(withdrawerUid, withdrawAmount) {
     { merge: true }
   );
 
-  return { bonus, referrerUid };
+  if (wdDocId) {
+    await updateDoc(doc(db, "withdrawals", wdDocId), {
+      referral_rewarded: true,
+      referral_uid: referrerUid,
+      referral_bonus_amount: bonus,
+      referral_settled_at: serverTimestamp()
+    });
+  }
+
+  return { bonus, referrerUid, alreadySettled: false };
 }
