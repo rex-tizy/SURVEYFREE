@@ -1,4 +1,5 @@
 import { auth, db, isFirebaseConfigured } from "./firebaseConfig.js";
+import { APP_CONFIG } from "./config.js";
 import {
   onAuthStateChanged,
   signOut
@@ -8,14 +9,12 @@ import {
   getDocs,
   doc,
   getDoc,
-  setDoc,
-  updateDoc,
-  increment,
+  runTransaction,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
-import { settleReferralBonusOnApprove, recordPointHistory } from "./features.js";
+import { settleReferralBonusOnApprove, recordPointHistory, escapeHtml } from "./features.js";
 
-const ADMIN_EMAILS = ["rnaklon@gmail.com"];
+const ADMIN_EMAILS = APP_CONFIG.adminEmails;
 
 function formatRupiah(num = 0) {
   return "Rp" + (Number(num) || 0).toLocaleString("id-ID");
@@ -63,76 +62,102 @@ export async function updateWithdrawalStatus(wdId, nextStatus, catatan = "") {
   }
 
   const wdRef = doc(db, "withdrawals", wdId);
-  const wdSnap = await getDoc(wdRef);
-  if (!wdSnap.exists()) {
+  const preSnap = await getDoc(wdRef);
+  if (!preSnap.exists()) {
     throw new Error("Data penarikan tidak ditemukan.");
   }
 
-  const wdData = wdSnap.data() || {};
-  const prevStatus = String(wdData.status || "pending").toLowerCase();
-  const amount = Math.max(0, Number(wdData.nominal ?? wdData.jumlah_poin ?? 0));
-  const uid = String(wdData.uid || "").trim();
+  const preData = preSnap.data() || {};
+  const amount = Math.max(0, Number(preData.nominal ?? preData.jumlah_poin ?? 0));
+  const uid = String(preData.uid || "").trim();
   const cleanNote = String(catatan || "").trim();
+  const userRef = uid ? doc(db, "users", uid) : null;
 
-  // Refund saldo & poin otomatis jika status baru menjadi "rejected"
-  if (nextStatus === "rejected" && prevStatus !== "rejected" && uid && amount > 0) {
-    const userRef = doc(db, "users", uid);
-    await setDoc(
-      userRef,
-      {
-        saldo: increment(amount),
-        poin: increment(amount)
-      },
-      { merge: true }
-    );
+  const txInfo = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(wdRef);
+    if (!snap.exists()) {
+      throw new Error("Data penarikan tidak ditemukan.");
+    }
+    const data = snap.data() || {};
+    const prevStatus = String(data.status || "pending").toLowerCase();
 
-    await recordPointHistory(uid, {
+    if (prevStatus === "approved" || prevStatus === "rejected") {
+      throw new Error(`Penarikan sudah berstatus final (${prevStatus}).`);
+    }
+
+    if (userRef && amount > 0) {
+      const uSnap = await tx.get(userRef);
+      const uData = uSnap.exists() ? uSnap.data() : {};
+      const curSaldo = Number(uData.saldo ?? uData.poin ?? 0);
+      const curPoin = Number(uData.poin ?? curSaldo);
+      const curTotalWd = Number(uData.total_wd ?? 0);
+
+      if (nextStatus === "rejected") {
+        tx.set(
+          userRef,
+          {
+            saldo: curSaldo + amount,
+            poin: curPoin + amount
+          },
+          { merge: true }
+        );
+      } else if (nextStatus === "approved") {
+        tx.set(
+          userRef,
+          {
+            total_wd: curTotalWd + amount
+          },
+          { merge: true }
+        );
+      }
+    }
+
+    const updatePayload = {
+      status: nextStatus,
+      catatan: cleanNote,
+      admin_note: cleanNote,
+      updated_at: serverTimestamp()
+    };
+
+    if (nextStatus === "approved") {
+      updatePayload.approved_at = serverTimestamp();
+    } else if (nextStatus === "rejected") {
+      updatePayload.rejected_at = serverTimestamp();
+    }
+
+    tx.set(wdRef, updatePayload, { merge: true });
+
+    return {
+      prevStatus,
+      uid,
+      amount
+    };
+  });
+
+  if (nextStatus === "rejected" && txInfo.uid && txInfo.amount > 0) {
+    await recordPointHistory(txInfo.uid, {
       type: "withdraw_refund",
       title: "Pengembalian Dana WD Ditolak",
       note: cleanNote || "Saldo & poin dikembalikan oleh admin",
-      amount
+      amount: txInfo.amount
     });
   }
 
-  // Catat total_wd & proses bonus referral 10% saat status menjadi "approved"
   let referralBonus = 0;
   let referralError = null;
 
-  if (nextStatus === "approved" && prevStatus !== "approved") {
-    if (uid && amount > 0) {
-      await setDoc(
-        doc(db, "users", uid),
-        { total_wd: increment(amount) },
-        { merge: true }
-      );
-    }
-
+  if (nextStatus === "approved" && txInfo.uid && txInfo.amount > 0) {
     try {
-      const refRes = await settleReferralBonusOnApprove(uid, amount, wdId);
+      const refRes = await settleReferralBonusOnApprove(txInfo.uid, txInfo.amount, wdId);
       referralBonus = Number(refRes?.bonus || 0);
     } catch (err) {
       referralError = err;
     }
   }
 
-  const updatePayload = {
-    status: nextStatus,
-    catatan: cleanNote,
-    admin_note: cleanNote,
-    updated_at: serverTimestamp()
-  };
-
-  if (nextStatus === "approved") {
-    updatePayload.approved_at = serverTimestamp();
-  } else if (nextStatus === "rejected") {
-    updatePayload.rejected_at = serverTimestamp();
-  }
-
-  await updateDoc(wdRef, updatePayload);
-
   return {
     status: nextStatus,
-    amount,
+    amount: txInfo.amount,
     referralBonus,
     referralError
   };
@@ -158,9 +183,11 @@ async function renderWithdrawals() {
     container.innerHTML = items
       .map((it) => {
         const nominal = Number(it.nominal ?? it.jumlah_poin ?? 0);
-        const metode = it.metode || it.method || "-";
-        const tujuan = it.tujuan || it.target || "-";
-        const catatanVal = it.catatan ?? it.admin_note ?? "";
+        const metode = escapeHtml(it.metode || it.method || "-");
+        const tujuan = escapeHtml(it.tujuan || it.target || "-");
+        const catatanVal = escapeHtml(it.catatan ?? it.admin_note ?? "");
+        const namaUser = escapeHtml(it.nama || "-");
+        const identitasUser = escapeHtml(it.email || it.uid || "-");
         const st = String(it.status || "pending").toLowerCase();
         const isFinal = st === "approved" || st === "rejected";
 
@@ -169,13 +196,13 @@ async function renderWithdrawals() {
           : "";
 
         return `
-          <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3" data-wd-id="${it.id}">
+          <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3" data-wd-id="${escapeHtml(it.id)}">
             <div class="flex items-start justify-between gap-2">
               <div>
                 <div class="text-sm font-bold text-slate-900">${formatRupiah(nominal)}</div>
                 <div class="text-xs text-slate-600">${metode} • ${tujuan}</div>
                 <div class="text-[11px] text-slate-500 mt-0.5">
-                  User: ${it.nama || "-"} (${it.email || it.uid || "-"})
+                  User: ${namaUser} (${identitasUser})
                 </div>
                 ${refLine}
               </div>
@@ -185,8 +212,8 @@ async function renderWithdrawals() {
             <div>
               <input
                 type="text"
-                id="note-${it.id}"
-                value="${String(catatanVal).replace(/"/g, "&quot;")}"
+                id="note-${escapeHtml(it.id)}"
+                value="${catatanVal}"
                 placeholder="Catatan (opsional, misal: Sudah ditransfer / No salah)"
                 class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-slate-500"
               />
@@ -196,7 +223,7 @@ async function renderWithdrawals() {
               <button
                 type="button"
                 data-action="approved"
-                data-id="${it.id}"
+                data-id="${escapeHtml(it.id)}"
                 ${isFinal ? "disabled" : ""}
                 class="wd-action-btn flex-1 py-2 px-3 rounded-xl text-xs font-bold bg-emerald-600 text-white disabled:opacity-40"
               >
@@ -205,7 +232,7 @@ async function renderWithdrawals() {
               <button
                 type="button"
                 data-action="rejected"
-                data-id="${it.id}"
+                data-id="${escapeHtml(it.id)}"
                 ${isFinal ? "disabled" : ""}
                 class="wd-action-btn flex-1 py-2 px-3 rounded-xl text-xs font-bold bg-rose-600 text-white disabled:opacity-40"
               >
@@ -255,7 +282,7 @@ async function renderWithdrawals() {
       });
     });
   } catch (err) {
-    container.innerHTML = `<p class="text-xs text-rose-700">Gagal memuat daftar: ${err?.code || err?.message}</p>`;
+    container.innerHTML = `<p class="text-xs text-rose-700">Gagal memuat daftar: ${escapeHtml(err?.code || err?.message)}</p>`;
   }
 }
 
