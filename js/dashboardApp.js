@@ -2,6 +2,7 @@ import { watchSession, logoutUser } from "./auth.js";
 import { initWithdrawSection, renderWithdrawProgress, formatRupiah } from "./withdraw.js";
 import { isFirebaseConfigured } from "./firebaseConfig.js";
 import {
+  SURVEY_CONFIG,
   DEFAULT_MISSIONS,
   subscribeUserRealtime,
   applyReferralCode,
@@ -12,12 +13,6 @@ import {
 } from "./features.js";
 
 const TARGET_WD = 100000;
-const QUICK_SURVEY_MISSION = {
-  id: "quick-survey-featured",
-  title: "Survei Unggulan Beranda",
-  desc: "Survei singkat 3 menit dari kartu beranda.",
-  reward: 25000
-};
 
 let currentUser = null;
 let unsubscribeUser = null;
@@ -62,12 +57,32 @@ function formatRemainingTime(ms = 0) {
   return `${mins} menit`;
 }
 
+function renderRewardLabels() {
+  const featuredEl = document.getElementById("featuredSurveyRewardText");
+  if (featuredEl) {
+    featuredEl.textContent = formatRupiah(SURVEY_CONFIG.featuredSurvey.reward);
+  }
+
+  const dailyBadgeEl = document.getElementById("dailyBonusBadge");
+  if (dailyBadgeEl) {
+    dailyBadgeEl.textContent = `+${formatRupiah(SURVEY_CONFIG.dailyBonusReward)}`;
+  }
+
+  const totalMissions = DEFAULT_MISSIONS.reduce((sum, m) => sum + (Number(m.reward) || 0), 0);
+  const totalMissionsEl = document.getElementById("totalMissionsRewardText");
+  if (totalMissionsEl) {
+    totalMissionsEl.textContent = `Total Misi Tersedia: ${formatRupiah(totalMissions)}`;
+  }
+}
+
 function syncSurveyButtonState() {
   const btn = document.getElementById("btnStartSurvey");
   if (!btn) return;
-  const done = completedMissionIds.has(QUICK_SURVEY_MISSION.id);
+  const done = completedMissionIds.has(SURVEY_CONFIG.featuredSurvey.id);
   btn.disabled = done;
-  btn.textContent = done ? "Survei Selesai (+Rp25.000 Diklaim)" : "Mulai Survei";
+  btn.textContent = done
+    ? `Survei Selesai (+${formatRupiah(SURVEY_CONFIG.featuredSurvey.reward)} Diklaim)`
+    : "Mulai Survei";
 }
 
 function renderMissionsList() {
@@ -191,6 +206,8 @@ function updateUserUI(userData) {
   }
 }
 
+renderRewardLabels();
+
 document.getElementById("btnLogout")?.addEventListener("click", () => {
   if (typeof unsubscribeUser === "function") {
     unsubscribeUser();
@@ -247,11 +264,11 @@ document.getElementById("btnStartSurvey")?.addEventListener("click", async () =>
   if (btn) btn.disabled = true;
 
   try {
-    const res = await claimMissionReward(currentUser.uid, QUICK_SURVEY_MISSION);
-    completedMissionIds.add(QUICK_SURVEY_MISSION.id);
+    const res = await claimMissionReward(currentUser.uid, SURVEY_CONFIG.featuredSurvey);
+    completedMissionIds.add(SURVEY_CONFIG.featuredSurvey.id);
     if (res.alreadyClaimed) {
       syncSurveyButtonState();
-      showDashAlert("Survei unggulan ini sudah kamu klaim hari ini.", "info");
+      showDashAlert("Survei unggulan ini sudah kamu klaim sebelumnya.", "info");
       return;
     }
 
@@ -275,7 +292,7 @@ document.getElementById("btnClaimDaily")?.addEventListener("click", async () => 
   if (btn) btn.disabled = true;
 
   try {
-    const res = await claimDailyBonus(currentUser.uid, 10000);
+    const res = await claimDailyBonus(currentUser.uid, SURVEY_CONFIG.dailyBonusReward);
     if (res.reward <= 0 && res.remainingMs > 0) {
       const waitText = formatRemainingTime(res.remainingMs);
       if (statusEl) {
@@ -292,7 +309,7 @@ document.getElementById("btnClaimDaily")?.addEventListener("click", async () => 
     renderWithdrawProgress(nextSaldo);
     withdrawController?.syncUser({ saldo: nextSaldo, poin: nextPoin });
     if (statusEl) {
-      statusEl.textContent = "Bonus harian Rp10.000 sudah masuk! Tersedia lagi dalam 24 jam.";
+      statusEl.textContent = `Bonus harian ${formatRupiah(res.reward)} sudah masuk! Tersedia lagi dalam 24 jam.`;
     }
     if (btn) btn.disabled = false;
     showDashAlert(`Bonus harian ${formatRupiah(res.reward)} berhasil diklaim!`, "success");
