@@ -37,7 +37,7 @@ export const DEFAULT_MISSIONS = [
   {
     id: "mission-profile",
     title: "Lengkapi Survei Profil",
-    desc: "Isi data profil survei singkat untuk membuka bonus harian dan menambah saldo.",
+    desc: "Isi profil demografi standar (usia, lahir, lokasi, anak, pekerjaan & rumah tangga) untuk membuka survei relevan dan klaim hadiah.",
     reward: 20000
   }
 ];
@@ -158,6 +158,64 @@ export async function claimMissionReward(uid, mission) {
   });
 
   return { reward, alreadyClaimed: false };
+}
+
+export async function saveProfileSurveyAndClaim(uid, profileSurvey, reward = 20000) {
+  if (!uid) throw new Error("Sesi pengguna tidak ditemukan.");
+  const safeReward = Math.max(0, Number(reward) || 0);
+  if (safeReward <= 0) throw new Error("Nominal reward survei profil tidak valid.");
+
+  const cleanPayload = {
+    age: Number(profileSurvey?.age) || 0,
+    birth_date: String(profileSurvey?.birth_date || "").trim(),
+    birth_year: Number(profileSurvey?.birth_year) || 0,
+    gender: String(profileSurvey?.gender || "").trim(),
+    location: String(profileSurvey?.location || "").trim(),
+    area_type: String(profileSurvey?.area_type || "").trim(),
+    marital_status: String(profileSurvey?.marital_status || "").trim(),
+    children_status: String(profileSurvey?.children_status || "").trim(),
+    education: String(profileSurvey?.education || "").trim(),
+    employment_status: String(profileSurvey?.employment_status || "").trim(),
+    monthly_income: String(profileSurvey?.monthly_income || "").trim(),
+    household_decision: String(profileSurvey?.household_decision || "").trim(),
+    updated_at: new Date().toISOString()
+  };
+
+  if (!isFirebaseConfigured) {
+    return { reward: safeReward, alreadyClaimed: false, profileSurvey: cleanPayload };
+  }
+
+  const missionId = "mission-profile";
+  const claimedRef = doc(db, "users", uid, "completed_missions", missionId);
+  const claimedSnap = await getDoc(claimedRef);
+
+  await setDoc(
+    doc(db, "users", uid),
+    {
+      profile_survey: cleanPayload,
+      profile_completed: true,
+      profile_updated_at: serverTimestamp()
+    },
+    { merge: true }
+  );
+
+  if (claimedSnap.exists()) {
+    return { reward: 0, alreadyClaimed: true, profileSurvey: cleanPayload };
+  }
+
+  await setDoc(claimedRef, {
+    mission_id: missionId,
+    title: "Lengkapi Survei Profil",
+    reward: safeReward,
+    claimed_at: serverTimestamp()
+  });
+
+  await updateDoc(doc(db, "users", uid), {
+    poin: increment(safeReward),
+    saldo: increment(safeReward)
+  });
+
+  return { reward: safeReward, alreadyClaimed: false, profileSurvey: cleanPayload };
 }
 
 export async function getCompletedMissionIds(uid) {
