@@ -67,12 +67,12 @@ export function hasCompletedAnySurvey(completedIds = new Set()) {
 }
 
 function toMillis(val) {
-  if (!val) return 0;
+  if (!val) return Date.now();
   if (typeof val.toMillis === "function") return val.toMillis();
   if (typeof val.seconds === "number") return val.seconds * 1000;
   if (typeof val === "number") return val;
   const parsed = Date.parse(val);
-  return Number.isNaN(parsed) ? 0 : parsed;
+  return Number.isNaN(parsed) ? Date.now() : parsed;
 }
 
 function formatRupiahSafe(val = 0) {
@@ -98,7 +98,9 @@ export async function recordPointHistory(uid, entry = {}) {
   const type = String(entry?.type || "info").trim();
   const note = String(entry?.note || "").trim();
 
-  if (!isFirebaseConfigured || !uid || amount === 0) return;
+  if (!isFirebaseConfigured || !uid || amount === 0) {
+    return { ok: false, amount, title };
+  }
 
   try {
     await addDoc(collection(db, "users", uid, "point_history"), {
@@ -108,12 +110,14 @@ export async function recordPointHistory(uid, entry = {}) {
       amount,
       created_at: serverTimestamp()
     });
+    return { ok: true, amount, title };
   } catch (err) {
-    console.warn("[Features] Gagal mencatat riwayat poin:", err?.code || err?.message);
+    console.error("[Features] Gagal mencatat riwayat poin:", err?.code || err?.message);
+    return { ok: false, error: err };
   }
 }
 
-export function subscribePointHistory(uid, onUpdate) {
+export function subscribePointHistory(uid, onUpdate, onError) {
   if (!isFirebaseConfigured || !uid) return () => {};
 
   const refCol = collection(db, "users", uid, "point_history");
@@ -128,7 +132,10 @@ export function subscribePointHistory(uid, onUpdate) {
       }
     },
     (err) => {
-      console.warn("[Features] Gagal memantau riwayat poin:", err?.code || err?.message);
+      console.error("[Features] Gagal memantau riwayat poin:", err?.code || err?.message);
+      if (typeof onError === "function") {
+        onError(err);
+      }
     }
   );
 }
@@ -169,13 +176,24 @@ export async function claimMissionReward(uid, mission) {
   if (reward <= 0) throw new Error("Reward misi tidak valid.");
 
   if (!isFirebaseConfigured) {
-    return { reward, alreadyClaimed: false };
+    return {
+      reward,
+      alreadyClaimed: false,
+      historyItem: {
+        id: `local-${Date.now()}`,
+        type: "mission",
+        title: mission.title || mission.id,
+        note: "Hadiah misi masuk ke saldo & poin",
+        amount: reward,
+        created_at: Date.now()
+      }
+    };
   }
 
   const claimedRef = doc(db, "users", uid, "completed_missions", mission.id);
   const claimedSnap = await getDoc(claimedRef);
   if (claimedSnap.exists()) {
-    return { reward: 0, alreadyClaimed: true };
+    return { reward: 0, alreadyClaimed: true, historyItem: null };
   }
 
   await setDoc(claimedRef, {
@@ -190,14 +208,26 @@ export async function claimMissionReward(uid, mission) {
     saldo: increment(reward)
   });
 
-  await recordPointHistory(uid, {
+  const histRes = await recordPointHistory(uid, {
     type: "mission",
     title: mission.title || "Penyelesaian Survei/Misi",
     note: "Hadiah misi masuk ke saldo & poin",
     amount: reward
   });
 
-  return { reward, alreadyClaimed: false };
+  return {
+    reward,
+    alreadyClaimed: false,
+    historyError: histRes?.error || null,
+    historyItem: {
+      id: `local-${Date.now()}`,
+      type: "mission",
+      title: mission.title || "Penyelesaian Survei/Misi",
+      note: "Hadiah misi masuk ke saldo & poin",
+      amount: reward,
+      created_at: Date.now()
+    }
+  };
 }
 
 export async function saveProfileSurveyAndClaim(uid, profileSurvey, reward = 20000) {
@@ -222,7 +252,19 @@ export async function saveProfileSurveyAndClaim(uid, profileSurvey, reward = 200
   };
 
   if (!isFirebaseConfigured) {
-    return { reward: safeReward, alreadyClaimed: false, profileSurvey: cleanPayload };
+    return {
+      reward: safeReward,
+      alreadyClaimed: false,
+      profileSurvey: cleanPayload,
+      historyItem: {
+        id: `local-${Date.now()}`,
+        type: "profile_survey",
+        title: "Survei Profil Responden",
+        note: "Data profil demografi tersimpan & bonus harian terbuka",
+        amount: safeReward,
+        created_at: Date.now()
+      }
+    };
   }
 
   const missionId = "mission-profile";
@@ -240,7 +282,7 @@ export async function saveProfileSurveyAndClaim(uid, profileSurvey, reward = 200
   );
 
   if (claimedSnap.exists()) {
-    return { reward: 0, alreadyClaimed: true, profileSurvey: cleanPayload };
+    return { reward: 0, alreadyClaimed: true, profileSurvey: cleanPayload, historyItem: null };
   }
 
   await setDoc(claimedRef, {
@@ -255,14 +297,27 @@ export async function saveProfileSurveyAndClaim(uid, profileSurvey, reward = 200
     saldo: increment(safeReward)
   });
 
-  await recordPointHistory(uid, {
+  const histRes = await recordPointHistory(uid, {
     type: "profile_survey",
     title: "Survei Profil Responden",
     note: "Data profil demografi tersimpan & bonus harian terbuka",
     amount: safeReward
   });
 
-  return { reward: safeReward, alreadyClaimed: false, profileSurvey: cleanPayload };
+  return {
+    reward: safeReward,
+    alreadyClaimed: false,
+    profileSurvey: cleanPayload,
+    historyError: histRes?.error || null,
+    historyItem: {
+      id: `local-${Date.now()}`,
+      type: "profile_survey",
+      title: "Survei Profil Responden",
+      note: "Data profil demografi tersimpan & bonus harian terbuka",
+      amount: safeReward,
+      created_at: Date.now()
+    }
+  };
 }
 
 export async function getCompletedMissionIds(uid) {
@@ -286,13 +341,27 @@ export async function claimDailyBonus(uid, knownCompletedIds = null) {
       reward: 0,
       remainingMs: 0,
       surveyRequired: true,
-      nextStreak: 0
+      nextStreak: 0,
+      historyItem: null
     };
   }
 
   if (!isFirebaseConfigured) {
     const reward = getDailyStreakReward(1);
-    return { reward, remainingMs: 0, surveyRequired: false, nextStreak: 1 };
+    return {
+      reward,
+      remainingMs: 0,
+      surveyRequired: false,
+      nextStreak: 1,
+      historyItem: {
+        id: `local-${Date.now()}`,
+        type: "daily_bonus",
+        title: "Bonus Harian (Hari ke-1)",
+        note: "Klaim bonus harian setelah menyelesaikan survei",
+        amount: reward,
+        created_at: Date.now()
+      }
+    };
   }
 
   const userRef = doc(db, "users", uid);
@@ -301,12 +370,13 @@ export async function claimDailyBonus(uid, knownCompletedIds = null) {
   const lastMs = toMillis(data.last_daily_claim);
   const nowMs = Date.now();
 
-  if (lastMs && nowMs - lastMs < ONE_DAY_MS) {
+  if (data.last_daily_claim && nowMs - lastMs < ONE_DAY_MS) {
     return {
       reward: 0,
       remainingMs: ONE_DAY_MS - (nowMs - lastMs),
       surveyRequired: false,
-      nextStreak: Number(data.daily_streak || 0)
+      nextStreak: Number(data.daily_streak || 0),
+      historyItem: null
     };
   }
 
@@ -320,14 +390,28 @@ export async function claimDailyBonus(uid, knownCompletedIds = null) {
     last_daily_claim: serverTimestamp()
   });
 
-  await recordPointHistory(uid, {
+  const histRes = await recordPointHistory(uid, {
     type: "daily_bonus",
     title: `Bonus Harian (Hari ke-${nextStreak})`,
     note: "Klaim bonus harian setelah menyelesaikan survei",
     amount
   });
 
-  return { reward: amount, remainingMs: 0, surveyRequired: false, nextStreak };
+  return {
+    reward: amount,
+    remainingMs: 0,
+    surveyRequired: false,
+    nextStreak,
+    historyError: histRes?.error || null,
+    historyItem: {
+      id: `local-${Date.now()}`,
+      type: "daily_bonus",
+      title: `Bonus Harian (Hari ke-${nextStreak})`,
+      note: "Klaim bonus harian setelah menyelesaikan survei",
+      amount,
+      created_at: Date.now()
+    }
+  };
 }
 
 export async function applyReferralCode(userUid, rawCode) {
