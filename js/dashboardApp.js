@@ -400,7 +400,7 @@ export function initDashboardApp() {
   let stopTxListener = null;
   let stopWdListener = null;
 
-  subscribeAuthState(async (user, initialProfile) => {
+  subscribeAuthState(async (user, initialProfile, profileError) => {
     if (typeof stopUserListener === "function") {
       stopUserListener();
       stopUserListener = null;
@@ -445,6 +445,10 @@ export function initDashboardApp() {
       }
     };
 
+    if (profileError) {
+      showDashAlert(`Gagal memuat/membuat profil Firestore: ${profileError.message || profileError}`, true);
+    }
+
     if (initialProfile) {
       applyProfileToUI(initialProfile);
     }
@@ -456,10 +460,19 @@ export function initDashboardApp() {
     });
 
     const userRef = doc(db, "users", activeUid);
-    stopUserListener = onSnapshot(userRef, (snap) => {
-      if (!snap.exists()) return;
-      applyProfileToUI(snap.data() || {});
-    });
+    stopUserListener = onSnapshot(
+      userRef,
+      (snap) => {
+        if (!snap.exists()) {
+          showDashAlert("Dokumen akun di koleksi 'users' belum ada. Pastikan Firestore Rules sudah di-Publish lalu Logout & Login ulang.", true);
+          return;
+        }
+        applyProfileToUI(snap.data() || {});
+      },
+      (err) => {
+        showDashAlert(`Error membaca data akun: ${err?.message || err}`, true);
+      }
+    );
 
     stopTxListener = subscribeUserTransactions(
       activeUid,
