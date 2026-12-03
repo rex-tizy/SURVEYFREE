@@ -10,6 +10,7 @@ import {
 const TARGET_WD = 100000;
 let currentUser = null;
 let unsubscribeUser = null;
+let withdrawController = null;
 
 function showDashAlert(message, type = "info") {
   const box = document.getElementById("dashAlert");
@@ -48,7 +49,7 @@ function updateUserUI(userData) {
   const poin = Number(currentUser.poin ?? saldo);
   const totalWd = Number(currentUser.total_wd ?? 0);
   const refCount = Number(currentUser.referral_count ?? currentUser.teman_bergabung ?? 0);
-  const refBonus = Number(currentUser.referral_bonus ?? refCount * 15000);
+  const refBonus = Number(currentUser.referral_bonus ?? 0);
   const pct = Math.min(100, Math.round((saldo / TARGET_WD) * 100));
 
   const greet = document.getElementById("userGreeting");
@@ -120,8 +121,8 @@ document.getElementById("btnApplyReferral")?.addEventListener("click", async () 
     const res = await applyReferralCode(currentUser.uid, rawCode);
     if (res.applied) {
       if (input) input.value = "";
-      showReferralMsg(`Kode berhasil dipakai! Bonus ${formatRupiah(res.bonus)} masuk ke saldo & poin.`, "success");
-      showDashAlert(`Bonus referral ${formatRupiah(res.bonus)} berhasil ditambahkan!`, "success");
+      showReferralMsg("Kode berhasil terhubung! Kamu akan memberi bonus 10% ke teman saat menarik dana.", "success");
+      showDashAlert("Kode referral berhasil dipakai!", "success");
     } else {
       showReferralMsg(res.reason || "Kode referral tidak dapat digunakan.", "error");
     }
@@ -158,10 +159,11 @@ watchSession((userData) => {
   if (normalized.uid && isFirebaseConfigured) {
     unsubscribeUser = subscribeUserRealtime(normalized.uid, (liveData) => {
       updateUserUI(liveData);
+      withdrawController?.syncUser(liveData);
     });
   }
 
-  initWithdrawSection(
+  withdrawController = initWithdrawSection(
     normalized,
     (updatedUser) => updateUserUI(updatedUser),
     (msg, type) => showDashAlert(msg, type)
