@@ -1,110 +1,81 @@
-import { auth, db, isFirebaseConfigured } from "./firebaseConfig.js";
+import { db, isFirebaseConfigured } from "./firebaseConfig.js";
 import {
   collection,
+  doc,
   addDoc,
+  updateDoc,
   query,
   where,
-  getDocs,
-  doc,
-  setDoc,
-  increment,
-  serverTimestamp
+  onSnapshot,
+  serverTimestamp,
+  increment
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
-import { getDemoUser, setDemoUser } from "./auth.js";
-import { rewardReferrerOnWithdraw } from "./features.js";
 
-const MIN_WITHDRAW = 100000;
-const DEMO_WD_KEY = "surveypoin_demo_wd";
+export const MIN_WITHDRAW = 100000;
 
-export function formatRupiah(num = 0) {
-  const safe = Number(num) || 0;
+export function formatRupiah(amount = 0) {
+  const safe = Math.max(0, Number(amount) || 0);
   return "Rp" + safe.toLocaleString("id-ID");
 }
 
-function showMessage(onNotify, message, type = "info") {
-  console[type === "error" ? "error" : "log"]("[Withdraw]", message);
-  if (typeof onNotify === "function") {
-    onNotify(message, type);
-  }
-}
-
-function getDemoWithdrawals(uid) {
-  try {
-    const all = JSON.parse(localStorage.getItem(DEMO_WD_KEY) || "[]");
-    return all.filter((item) => item.uid === uid);
-  } catch {
-    return [];
-  }
-}
-
-function saveDemoWithdrawal(entry) {
-  try {
-    const all = JSON.parse(localStorage.getItem(DEMO_WD_KEY) || "[]");
-    all.unshift(entry);
-    localStorage.setItem(DEMO_WD_KEY, JSON.stringify(all));
-  } catch (err) {
-    console.error("Gagal menyimpan demo WD:", err);
-  }
-}
-
-function statusBadge(status) {
-  const st = String(status || "pending").toLowerCase();
-  if (st === "approved") {
-    return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">approved</span>`;
-  }
-  if (st === "rejected") {
-    return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">rejected</span>`;
-  }
-  return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-skysoft text-slate-900">pending</span>`;
-}
-
-export function renderWithdrawProgress(saldo) {
-  const current = Math.max(0, Number(saldo) || 0);
-  const remaining = Math.max(0, MIN_WITHDRAW - current);
-  const pct = Math.min(100, Math.max(0, Math.round((current / MIN_WITHDRAW) * 100)));
-
-  const remEl = document.getElementById("wdRemainingText");
-  const barEl = document.getElementById("wdProgressBar");
-  const curEl = document.getElementById("wdCurrentSaldoLabel");
-
-  if (remEl) {
-    remEl.textContent =
-      remaining > 0
-        ? `Tambah ${formatRupiah(remaining)} lagi untuk bisa menarik saldo`
-        : "Saldo sudah memenuhi batas minimal penarikan!";
-  }
-  if (barEl) barEl.style.width = `${pct}%`;
-  if (curEl) curEl.textContent = `Saldo: ${formatRupiah(current)}`;
-}
-
-function getCreatedAtMs(val) {
-  if (!val) return Date.now();
+function toMillis(val) {
+  if (!val) return 0;
   if (typeof val.toMillis === "function") return val.toMillis();
   if (typeof val.seconds === "number") return val.seconds * 1000;
   if (typeof val === "number") return val;
   const parsed = Date.parse(val);
-  return Number.isNaN(parsed) ? Date.now() : parsed;
+  return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-export async function loadWithdrawHistory(uid) {
-  const listEl = document.getElementById("withdrawHistoryList");
-  if (!listEl || !uid) return;
+function formatDateId(val) {
+  const ms = toMillis(val);
+  if (!ms) return "Baru saja";
+  return new Date(ms).toLocaleString("id-ID", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
 
-  let items = [];
-
-  if (!isFirebaseConfigured) {
-    items = getDemoWithdrawals(uid);
-  } else {
-    try {
-      const q = query(collection(db, "withdrawals"), where("uid", "==", uid));
-      const snap = await getDocs(q);
-      snap.forEach((d) => items.push({ id: d.id, ...d.data() }));
-      items.sort((a, b) => getCreatedAtMs(b.created_at) - getCreatedAtMs(a.created_at));
-    } catch (err) {
-      listEl.innerHTML = `<p class="text-xs text-rose-700">Gagal memuat riwayat: ${err.code || err.message}</p>`;
-      return;
-    }
+function renderStatusBadge(status = "pending") {
+  const normalized = String(status || "pending").toLowerCase();
+  if (normalized === "approved" || normalized === "disetujui") {
+    return `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">Disetujui</span>`;
   }
+  if (normalized === "rejected" || normalized === "ditolak") {
+    return `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300">Ditolak</span>`;
+  }
+  return `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-skysoft/70 text-slate-900 border border-skysoft">Pending</span>`;
+}
+
+export function renderWithdrawProgress(saldo = 0) {
+  const safeSaldo = Math.max(0, Number(saldo) || 0);
+  const remaining = Math.max(0, MIN_WITHDRAW - safeSaldo);
+  const pct = Math.min(100, Math.round((safeSaldo / MIN_WITHDRAW) * 100));
+
+  const remText = document.getElementById("wdRemainingText");
+  const bar = document.getElementById("wdProgressBar");
+  const curLabel = document.getElementById("wdCurrentSaldoLabel");
+
+  if (remText) {
+    remText.textContent =
+      remaining > 0
+        ? `Tambah ${formatRupiah(remaining)} lagi untuk bisa menarik saldo`
+        : "Saldo sudah memenuhi syarat minimum penarikan (Rp100.000)";
+  }
+  if (bar) {
+    bar.style.width = `${pct}%`;
+  }
+  if (curLabel) {
+    curLabel.textContent = `Saldo: ${formatRupiah(safeSaldo)}`;
+  }
+}
+
+export function renderWithdrawHistory(items = []) {
+  const listEl = document.getElementById("withdrawHistoryList");
+  if (!listEl) return;
 
   if (!items.length) {
     listEl.innerHTML = `<p class="text-xs text-slate-500">Belum ada riwayat penarikan.</p>`;
@@ -112,51 +83,47 @@ export async function loadWithdrawHistory(uid) {
   }
 
   listEl.innerHTML = items
-    .map((it) => {
-      const nominal = Number(it.nominal ?? it.jumlah_poin ?? 0);
+    .map((item) => {
+      const noteHtml = item.admin_note
+        ? `<p class="text-[11px] text-slate-600 mt-1">Catatan: ${item.admin_note}</p>`
+        : "";
       return `
-        <div class="p-3.5 rounded-2xl bg-skypale/70 border border-skysoft/80 flex items-center justify-between gap-3">
+        <div class="p-3.5 rounded-2xl bg-skypale/70 border border-skysoft/80 flex items-start justify-between gap-3">
           <div>
-            <div class="text-sm font-bold text-slate-900">${formatRupiah(nominal)}</div>
-            <div class="text-xs text-slate-600">${it.metode || "-"} • ${it.tujuan || "-"}</div>
-            ${it.catatan ? `<div class="text-[11px] text-slate-500 mt-0.5">${it.catatan}</div>` : ""}
+            <div class="text-sm font-bold text-slate-900">${formatRupiah(item.nominal)} • ${item.method || "DANA"}</div>
+            <div class="text-xs text-slate-600 mt-0.5">Tujuan: ${item.target || "-"}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">${formatDateId(item.created_at)}</div>
+            ${noteHtml}
           </div>
-          <div>${statusBadge(it.status)}</div>
+          <div class="shrink-0">
+            ${renderStatusBadge(item.status)}
+          </div>
         </div>
       `;
     })
     .join("");
 }
 
-function extractSaldo(userObj) {
-  if (!userObj) return 0;
-  if (typeof userObj.saldo === "number" && Number.isFinite(userObj.saldo)) {
-    return Math.max(0, userObj.saldo);
-  }
-  if (typeof userObj.poin === "number" && Number.isFinite(userObj.poin)) {
-    return Math.max(0, userObj.poin);
-  }
-  const numSaldo = Number(userObj.saldo);
-  if (Number.isFinite(numSaldo) && userObj.saldo !== undefined && userObj.saldo !== "") {
-    return Math.max(0, numSaldo);
-  }
-  const numPoin = Number(userObj.poin);
-  return Number.isFinite(numPoin) ? Math.max(0, numPoin) : 0;
-}
-
-export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
-  let activeUser = isFirebaseConfigured
-    ? { ...(userData || {}), uid: userData?.uid || auth.currentUser?.uid || "" }
-    : (userData || getDemoUser() || {});
-
+export function initWithdrawSection(initialUser, onUserUpdated, onNotify) {
+  let activeUser = { ...(initialUser || {}) };
   let selectedMethod = "DANA";
-  let isSubmitting = false;
+  let unsubscribeWd = null;
+  let localHistory = [];
+
+  const notify = (msg, type = "info") => {
+    if (typeof onNotify === "function") onNotify(msg, type);
+  };
+
+  const getSaldo = () => Number(activeUser?.saldo ?? activeUser?.poin ?? 0);
+
+  renderWithdrawProgress(getSaldo());
+  renderWithdrawHistory(localHistory);
 
   document.querySelectorAll(".wd-method-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       selectedMethod = btn.dataset.method || "DANA";
       document.querySelectorAll(".wd-method-btn").forEach((b) => {
-        const active = b.dataset.method === selectedMethod;
+        const active = b === btn;
         b.className = active
           ? "wd-method-btn p-3.5 rounded-2xl border-2 border-skydeep bg-skysoft/35 text-left transition"
           : "wd-method-btn p-3.5 rounded-2xl border border-skysoft/80 bg-skypale/50 text-left transition";
@@ -164,176 +131,146 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
     });
   });
 
-  const initialSaldo = extractSaldo(activeUser);
-  renderWithdrawProgress(initialSaldo);
-  if (activeUser.uid) {
-    loadWithdrawHistory(activeUser.uid);
+  const subscribeHistory = (uid) => {
+    if (typeof unsubscribeWd === "function") {
+      unsubscribeWd();
+      unsubscribeWd = null;
+    }
+    if (!isFirebaseConfigured || !uid) return;
+
+    const q = query(collection(db, "withdrawals"), where("uid", "==", uid));
+    unsubscribeWd = onSnapshot(
+      q,
+      (snap) => {
+        const rows = [];
+        snap.forEach((d) => rows.push({ id: d.id, ...d.data() }));
+        rows.sort((a, b) => toMillis(b.created_at) - toMillis(a.created_at));
+        localHistory = rows;
+        renderWithdrawHistory(localHistory);
+      },
+      (err) => {
+        console.warn("[Withdraw] Gagal memantau riwayat WD:", err?.code || err?.message);
+      }
+    );
+  };
+
+  if (activeUser?.uid) {
+    subscribeHistory(activeUser.uid);
   }
 
   const form = document.getElementById("withdrawForm");
-  if (!form) {
-    showMessage(onNotify, "Form penarikan (#withdrawForm) tidak ditemukan di halaman.", "error");
-    return {
-      syncUser: () => {}
-    };
-  }
-
-  const submitBtn = form.querySelector('button[type="submit"]');
-
-  async function handleWithdrawSubmit(e) {
-    if (e && typeof e.preventDefault === "function") {
+  if (form && !form.dataset.bound) {
+    form.dataset.bound = "true";
+    form.addEventListener("submit", async (e) => {
       e.preventDefault();
-    }
-    if (isSubmitting) return;
 
-    const fbUser = isFirebaseConfigured ? auth.currentUser : null;
-    const latestUser = isFirebaseConfigured
-      ? {
-          ...activeUser,
-          uid: activeUser.uid || fbUser?.uid || "",
-          nama: activeUser.nama || fbUser?.displayName || "",
-          email: activeUser.email || fbUser?.email || ""
-        }
-      : (getDemoUser() || activeUser || {});
+      const amountInput = document.getElementById("wdAmount");
+      const targetInput = document.getElementById("wdTarget");
+      const submitBtn = form.querySelector("button[type='submit']");
 
-    const uid = latestUser.uid || (isFirebaseConfigured ? fbUser?.uid : getDemoUser()?.uid) || "";
-    if (!uid) {
-      showMessage(onNotify, "Sesi pengguna tidak ditemukan. Silakan login ulang.", "error");
-      return;
-    }
+      const nominal = Number(amountInput?.value || 0);
+      const target = String(targetInput?.value || "").trim();
+      const currentSaldo = getSaldo();
 
-    const amountInput = document.getElementById("wdAmount");
-    const targetInput = document.getElementById("wdTarget");
-    const amount = Math.floor(Number(amountInput?.value || 0));
-    const target = String(targetInput?.value || "").trim();
-
-    const currentSaldo = extractSaldo(latestUser);
-
-    if (!amount || amount < MIN_WITHDRAW) {
-      showMessage(onNotify, `Minimal penarikan adalah ${formatRupiah(MIN_WITHDRAW)}.`, "error");
-      return;
-    }
-    if (amount > currentSaldo) {
-      showMessage(onNotify, "Saldo kamu belum mencukupi untuk jumlah penarikan ini.", "error");
-      return;
-    }
-    if (!target) {
-      showMessage(onNotify, "Nomor akun atau rekening tujuan wajib diisi.", "error");
-      return;
-    }
-
-    isSubmitting = true;
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.dataset.origText = submitBtn.textContent || "Ajukan Tarik Dana";
-      submitBtn.textContent = "Mengirim...";
-    }
-
-    try {
-      if (!isFirebaseConfigured) {
-        const nextSaldo = currentSaldo - amount;
-        const nextTotalWd = (Number(latestUser.total_wd) || 0) + amount;
-        const updated = {
-          ...latestUser,
-          uid,
-          saldo: nextSaldo,
-          poin: nextSaldo,
-          total_wd: nextTotalWd
-        };
-        activeUser = updated;
-        setDemoUser(updated);
-        saveDemoWithdrawal({
-          id: "demo-" + Date.now(),
-          uid,
-          metode: selectedMethod,
-          tujuan: target,
-          nominal: amount,
-          jumlah_poin: amount,
-          status: "pending",
-          catatan: "Menunggu proses (mode awal)",
-          created_at: Date.now()
-        });
-        form.reset();
-        renderWithdrawProgress(nextSaldo);
-        if (typeof onBalanceUpdated === "function") onBalanceUpdated(updated);
-        await loadWithdrawHistory(uid);
-        showMessage(onNotify, "Pengajuan tarik dana tersimpan dengan status pending.", "success");
+      if (!activeUser?.uid) {
+        notify("Sesi pengguna belum siap. Silakan muat ulang halaman.", "error");
         return;
       }
 
-      await addDoc(collection(db, "withdrawals"), {
-        uid,
-        nama: latestUser.nama || "",
-        email: latestUser.email || "",
-        metode: selectedMethod,
-        tujuan: target,
-        nominal: amount,
-        jumlah_poin: amount,
-        status: "pending",
-        catatan: "",
-        created_at: serverTimestamp()
-      });
+      if (!Number.isFinite(nominal) || nominal < MIN_WITHDRAW) {
+        notify(`Minimum penarikan dana adalah ${formatRupiah(MIN_WITHDRAW)}.`, "error");
+        return;
+      }
 
-      await setDoc(
-        doc(db, "users", uid),
-        {
-          saldo: increment(-amount),
-          poin: increment(-amount),
-          total_wd: increment(amount)
-        },
-        { merge: true }
-      );
+      if (nominal > currentSaldo) {
+        notify(`Saldo tidak mencukupi. Saldo kamu saat ini ${formatRupiah(currentSaldo)}.`, "error");
+        return;
+      }
+
+      if (!target || target.length < 5) {
+        notify("Masukkan nomor akun e-wallet atau rekening tujuan yang valid.", "error");
+        return;
+      }
+
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Mengajukan...";
+      }
 
       try {
-        await rewardReferrerOnWithdraw(uid, amount);
-      } catch (refErr) {
-        console.warn("[Withdraw] Bonus referral pengundang gagal diproses:", refErr);
-      }
+        if (!isFirebaseConfigured) {
+          const nextSaldo = currentSaldo - nominal;
+          const nextPoin = Math.max(0, Number(activeUser?.poin ?? currentSaldo) - nominal);
+          activeUser = { ...activeUser, saldo: nextSaldo, poin: nextPoin };
+          localHistory = [
+            {
+              id: `local-${Date.now()}`,
+              uid: activeUser.uid,
+              nominal,
+              method: selectedMethod,
+              target,
+              status: "pending",
+              created_at: Date.now()
+            },
+            ...localHistory
+          ];
+          renderWithdrawProgress(nextSaldo);
+          renderWithdrawHistory(localHistory);
+          if (typeof onUserUpdated === "function") onUserUpdated(activeUser);
+          if (amountInput) amountInput.value = "";
+          if (targetInput) targetInput.value = "";
+          notify("Pengajuan tarik dana berhasil dibuat (mode awal).", "success");
+          return;
+        }
 
-      const nextSaldo = Math.max(0, currentSaldo - amount);
-      const updated = {
-        ...latestUser,
-        uid,
-        saldo: nextSaldo,
-        poin: nextSaldo,
-        total_wd: (Number(latestUser.total_wd) || 0) + amount
-      };
-      activeUser = updated;
+        const wdDocRef = await addDoc(collection(db, "withdrawals"), {
+          uid: activeUser.uid,
+          email: activeUser.email || "",
+          nama: activeUser.nama || "",
+          nominal,
+          method: selectedMethod,
+          target,
+          status: "pending",
+          referral_rewarded: false,
+          created_at: serverTimestamp()
+        });
 
-      form.reset();
-      renderWithdrawProgress(nextSaldo);
-      if (typeof onBalanceUpdated === "function") onBalanceUpdated(updated);
-      await loadWithdrawHistory(uid);
-      showMessage(onNotify, "Pengajuan tarik dana berhasil dikirim (status: pending).", "success");
-    } catch (err) {
-      showMessage(
-        onNotify,
-        `Gagal mengajukan penarikan: ${err?.code || err?.message || "Terjadi kesalahan"}`,
-        "error"
-      );
-    } finally {
-      isSubmitting = false;
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = submitBtn.dataset.origText || "Ajukan Tarik Dana";
-      }
-    }
-  }
+        await updateDoc(doc(db, "users", activeUser.uid), {
+          saldo: increment(-nominal),
+          poin: increment(-nominal),
+          last_wd_id: wdDocRef.id
+        });
 
-  form.addEventListener("submit", handleWithdrawSubmit);
-  if (submitBtn) {
-    submitBtn.addEventListener("click", (e) => {
-      if (submitBtn.type !== "submit") {
-        handleWithdrawSubmit(e);
+        if (amountInput) amountInput.value = "";
+        if (targetInput) targetInput.value = "";
+        notify(
+          `Pengajuan WD ${formatRupiah(nominal)} via ${selectedMethod} berhasil dikirim. Bonus referral 10% akan diproses saat WD disetujui admin.`,
+          "success"
+        );
+      } catch (err) {
+        notify(`Gagal mengajukan tarik dana: ${err?.code || err?.message}`, "error");
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = "Ajukan Tarik Dana";
+        }
       }
     });
   }
 
   return {
-    syncUser(nextUserData) {
-      if (!nextUserData) return;
-      activeUser = { ...activeUser, ...nextUserData };
-      renderWithdrawProgress(extractSaldo(activeUser));
+    syncUser(nextUser) {
+      activeUser = { ...activeUser, ...(nextUser || {}) };
+      renderWithdrawProgress(getSaldo());
+      if (activeUser?.uid && !unsubscribeWd) {
+        subscribeHistory(activeUser.uid);
+      }
+    },
+    destroy() {
+      if (typeof unsubscribeWd === "function") {
+        unsubscribeWd();
+        unsubscribeWd = null;
+      }
     }
   };
 }
