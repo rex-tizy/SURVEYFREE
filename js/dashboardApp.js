@@ -42,8 +42,8 @@ function showDashAlert(message, isError = false) {
   }
   el.textContent = message;
   el.className = isError
-    ? "p-3 rounded-2xl text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200"
-    : "p-3 rounded-2xl text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200";
+    ? "p-3 rounded-2xl text-xs font-medium break-words bg-rose-50 text-rose-700 border border-rose-200"
+    : "p-3 rounded-2xl text-xs font-medium break-words bg-emerald-50 text-emerald-700 border border-emerald-200";
 }
 
 function showReferralStatus(message, isError = false) {
