@@ -1,600 +1,526 @@
 import { db, isFirebaseConfigured } from "./firebaseConfig.js";
-import { APP_CONFIG } from "./config.js";
 import {
   doc,
-  getDoc,
-  setDoc,
-  addDoc,
-  collection,
-  getDocs,
-  onSnapshot,
   runTransaction,
+  collection,
+  addDoc,
+  getDoc,
+  getDocs,
+  setDoc,
+  onSnapshot,
+  query,
+  orderBy,
+  limit,
   serverTimestamp
-} from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
-
-const ONE_DAY_MS = 24 * 60 * 60 * 1000;
-
-const SURVEY_MISSION_IDS = new Set([
-  "quick-survey-featured",
-  "mission-profile"
-]);
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 export const SURVEY_CONFIG = {
   featuredSurvey: {
-    id: "quick-survey-featured",
-    title: "Survei Unggulan Beranda",
-    desc: "Survei singkat 3 menit dari kartu beranda.",
+    id: "survey-featured-3m",
+    title: "Survei Singkat Harian (3 Menit)",
     reward: 20000
   },
   dailyBonus: {
-    regularReward: 500,
+    defaultReward: 500,
     day7Reward: 1000,
-    cycleDays: 7
+    cycleDays: 7,
+    cooldownMs: 24 * 60 * 60 * 1000
   }
 };
 
 export const DEFAULT_MISSIONS = [
   {
     id: "mission-profile",
-    title: "Lengkapi Survei Profil",
-    desc: "Isi profil demografi standar (usia, lahir, lokasi, anak, pekerjaan & rumah tangga) untuk membuka survei relevan dan klaim hadiah.",
+    title: "Lengkapi Survei Profil Demografi",
+    desc: "Jawab 11 pertanyaan profil (usia, lahir, gender, lokasi, status, anak, pendidikan, pekerjaan, penghasilan, peran belanja) untuk mencocokkan survei.",
     reward: 20000
   }
 ];
 
 export function escapeHtml(str = "") {
   return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
-export function getDailyStreakReward(nextStreakCount = 1) {
-  const safeCount = Math.max(1, Number(nextStreakCount) || 1);
-  const dayInCycle = ((safeCount - 1) % SURVEY_CONFIG.dailyBonus.cycleDays) + 1;
-  return dayInCycle === SURVEY_CONFIG.dailyBonus.cycleDays
+export function getDailyCycleDay(streakCount = 0) {
+  const safeStreak = Math.max(0, Number(streakCount) || 0);
+  return (safeStreak % SURVEY_CONFIG.dailyBonus.cycleDays) + 1;
+}
+
+export function getDailyStreakReward(cycleDay = 1) {
+  return Number(cycleDay) === SURVEY_CONFIG.dailyBonus.cycleDays
     ? SURVEY_CONFIG.dailyBonus.day7Reward
-    : SURVEY_CONFIG.dailyBonus.regularReward;
+    : SURVEY_CONFIG.dailyBonus.defaultReward;
 }
 
-export function getDailyCycleDay(currentStreakCount = 0) {
-  const safe = Math.max(0, Number(currentStreakCount) || 0);
-  return (safe % SURVEY_CONFIG.dailyBonus.cycleDays) + 1;
-}
-
-export function hasCompletedAnySurvey(completedIds = new Set()) {
-  if (!completedIds) return false;
-  for (const id of completedIds) {
-    if (SURVEY_MISSION_IDS.has(id) || String(id).includes("survey")) {
-      return true;
+export function hasCompletedAnySurvey(completedSet) {
+  if (!completedSet) return false;
+  if (typeof completedSet.has === "function") {
+    for (const id of completedSet) {
+      if (String(id).toLowerCase().includes("survey")) return true;
     }
+    return false;
+  }
+  if (Array.isArray(completedSet)) {
+    return completedSet.some((id) => String(id).toLowerCase().includes("survey"));
   }
   return false;
 }
 
-function toMillis(val) {
-  if (!val) return Date.now();
-  if (typeof val.toMillis === "function") return val.toMillis();
-  if (typeof val.seconds === "number") return val.seconds * 1000;
-  if (typeof val === "number") return val;
-  const parsed = Date.parse(val);
-  return Number.isNaN(parsed) ? Date.now() : parsed;
-}
-
-function formatRupiahSafe(val = 0) {
-  return "Rp" + Math.max(0, Number(val) || 0).toLocaleString("id-ID");
-}
-
-export function normalizeReferralCode(rawCode = "") {
-  return String(rawCode || "")
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, "");
-}
-
 export function getReferralCode(uid = "") {
-  const clean = normalizeReferralCode(uid);
-  if (!clean) return "SPMEMBER";
-  const tail = clean.slice(-6);
-  return ("SP" + tail).toUpperCase();
+  const clean = String(uid || "MEMBER").replace(/[^a-zA-Z0-9]/g, "").slice(-6).toUpperCase();
+  return `SP-${clean || "MEMBER"}`;
 }
 
-export async function recordPointHistory(uid, entry = {}) {
-  const amount = Number(entry?.amount) || 0;
-  const title = String(entry?.title || "Aktivitas Poin").trim();
-  const type = String(entry?.type || "info").trim();
-  const note = String(entry?.note || "").trim();
+export function subscribeUserRealtime(uid, onData) {
+  if (!isFirebaseConfigured || !db || !uid) return () => {};
+  const userRef = doc(db, "users", uid);
+  return onSnapshot(userRef, (snap) => {
+    if (snap.exists()) {
+      onData({ uid: snap.id, ...snap.data() });
+    }
+  });
+}
 
-  if (!isFirebaseConfigured || !uid || amount === 0) {
-    return { ok: false, amount, title };
+export function subscribePointHistory(uid, onData, onError) {
+  if (!isFirebaseConfigured || !db || !uid) return () => {};
+  const histRef = collection(db, "users", uid, "point_history");
+  const q = query(histRef, orderBy("created_at", "desc"), limit(30));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      onData(rows);
+    },
+    (err) => {
+      console.error("[Features] Gagal subscribe point_history:", err);
+      if (typeof onError === "function") onError(err);
+    }
+  );
+}
+
+export function subscribeReferralMembers(uid, onData, onError) {
+  if (!isFirebaseConfigured || !db || !uid) return () => {};
+  const refCol = collection(db, "users", uid, "referrals");
+  const q = query(refCol, orderBy("joined_at", "desc"), limit(30));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      onData(rows);
+    },
+    (err) => {
+      console.warn("[Features] Gagal subscribe referrals:", err);
+      if (typeof onError === "function") onError(err);
+    }
+  );
+}
+
+export async function getCompletedMissionIds(uid) {
+  const set = new Set();
+  if (!isFirebaseConfigured || !db || !uid) return set;
+
+  try {
+    const userSnap = await getDoc(doc(db, "users", uid));
+    if (userSnap.exists()) {
+      const uData = userSnap.data();
+      if (Array.isArray(uData.completed_missions)) {
+        uData.completed_missions.forEach((id) => set.add(id));
+      }
+      if (uData.profile_completed) {
+        set.add("mission-profile");
+      }
+    }
+  } catch (err) {
+    console.warn("[Features] Gagal baca completed_missions di user doc:", err);
   }
 
   try {
-    await addDoc(collection(db, "users", uid, "point_history"), {
-      type,
-      title,
-      note,
-      amount,
+    const snap = await getDocs(collection(db, "users", uid, "completed_missions"));
+    snap.forEach((d) => set.add(d.id));
+  } catch (err) {
+    console.warn("[Features] Gagal baca subkoleksi completed_missions:", err);
+  }
+
+  return set;
+}
+
+async function appendPointHistory(uid, entry) {
+  const record = {
+    title: entry.title || "Aktivitas Poin",
+    amount: Number(entry.amount) || 0,
+    type: entry.type || "reward",
+    note: entry.note || "",
+    created_at: new Date().toISOString()
+  };
+
+  if (!isFirebaseConfigured || !db || !uid) {
+    return { item: record, error: null };
+  }
+
+  try {
+    const histRef = collection(db, "users", uid, "point_history");
+    await addDoc(histRef, {
+      ...record,
       created_at: serverTimestamp()
     });
-    return { ok: true, amount, title };
+    return { item: record, error: null };
   } catch (err) {
-    console.error("[Features] Gagal mencatat riwayat poin:", err?.code || err?.message);
-    return { ok: false, error: err };
+    console.error("[Features] Gagal menyimpan point_history:", err);
+    return { item: record, error: err };
   }
 }
 
-export function subscribePointHistory(uid, onUpdate, onError) {
-  if (!isFirebaseConfigured || !uid) return () => {};
+export async function applyReferralCode(currentUid, rawCode) {
+  const code = String(rawCode || "").trim().toUpperCase();
+  if (!code) {
+    return { applied: false, reason: "Kode referral tidak boleh kosong." };
+  }
 
-  const refCol = collection(db, "users", uid, "point_history");
-  return onSnapshot(
-    refCol,
-    (snap) => {
-      const rows = [];
-      snap.forEach((d) => rows.push({ id: d.id, ...d.data() }));
-      rows.sort((a, b) => toMillis(b.created_at) - toMillis(a.created_at));
-      if (typeof onUpdate === "function") {
-        onUpdate(rows);
-      }
-    },
-    (err) => {
-      console.error("[Features] Gagal memantau riwayat poin:", err?.code || err?.message);
-      if (typeof onError === "function") {
-        onError(err);
-      }
+  if (!isFirebaseConfigured || !db) {
+    return { applied: true, referrerUid: "demo-referrer" };
+  }
+
+  const usersRef = collection(db, "users");
+  const snap = await getDocs(usersRef);
+  let referrerDoc = null;
+
+  snap.forEach((docSnap) => {
+    const data = docSnap.data();
+    const generated = getReferralCode(docSnap.id);
+    const savedCode = String(data.referral_code || "").trim().toUpperCase();
+    if (savedCode === code || generated === code) {
+      referrerDoc = { id: docSnap.id, data };
     }
-  );
+  });
+
+  if (!referrerDoc) {
+    return { applied: false, reason: "Kode referral tidak ditemukan." };
+  }
+
+  if (referrerDoc.id === currentUid) {
+    return { applied: false, reason: "Tidak bisa menggunakan kode referral milik sendiri." };
+  }
+
+  const currentUserRef = doc(db, "users", currentUid);
+  const referrerRef = doc(db, "users", referrerDoc.id);
+  const refMemberDocRef = doc(db, "users", referrerDoc.id, "referrals", currentUid);
+
+  let alreadyReferred = false;
+  let newUserNama = "Anggota Baru";
+  let newUserSaldo = 0;
+
+  await runTransaction(db, async (tx) => {
+    const curSnap = await tx.get(currentUserRef);
+    const refSnap = await tx.get(referrerRef);
+    if (!curSnap.exists() || !refSnap.exists()) {
+      throw new Error("Data pengguna tidak ditemukan.");
+    }
+
+    const curData = curSnap.data();
+    if (curData.referred_by) {
+      alreadyReferred = true;
+      return;
+    }
+
+    newUserNama = String(curData.nama || curData.email || "Anggota Baru").trim();
+    newUserSaldo = Number(curData.saldo ?? curData.poin ?? 0);
+
+    const refData = refSnap.data();
+    const currentCount = Number(refData.referral_count ?? refData.teman_bergabung ?? 0);
+
+    tx.update(currentUserRef, {
+      referred_by: referrerDoc.id,
+      referred_code: code
+    });
+
+    tx.update(referrerRef, {
+      referral_count: currentCount + 1,
+      teman_bergabung: currentCount + 1
+    });
+
+    tx.set(
+      refMemberDocRef,
+      {
+        uid: currentUid,
+        nama: newUserNama,
+        saldo: newUserSaldo,
+        poin: newUserSaldo,
+        badge: "Referral Kamu",
+        joined_at: serverTimestamp()
+      },
+      { merge: true }
+    );
+  });
+
+  if (alreadyReferred) {
+    return { applied: false, reason: "Akun kamu sudah pernah menautkan kode referral." };
+  }
+
+  return { applied: true, referrerUid: referrerDoc.id };
 }
 
-export function subscribeUserRealtime(uid, onUpdate) {
-  if (!isFirebaseConfigured || !uid) return () => {};
+export async function claimDailyBonus(uid, completedSet = null) {
+  const rewardDefault = SURVEY_CONFIG.dailyBonus.defaultReward;
+
+  if (!isFirebaseConfigured || !db || !uid) {
+    const setToCheck = completedSet || new Set();
+    if (!hasCompletedAnySurvey(setToCheck)) {
+      return { reward: 0, surveyRequired: true, historyItem: null, historyError: null };
+    }
+    const nextStreak = 1;
+    const reward = getDailyStreakReward(1);
+    const { item, error } = await appendPointHistory(uid, {
+      title: "Bonus Harian (Hari ke-1)",
+      amount: reward,
+      type: "daily_bonus",
+      note: "Klaim bonus harian setelah menyelesaikan survei"
+    });
+    return { reward, nextStreak, historyItem: item, historyError: error };
+  }
+
+  const missionSet = completedSet || (await getCompletedMissionIds(uid));
+  if (!hasCompletedAnySurvey(missionSet)) {
+    return { reward: 0, surveyRequired: true, historyItem: null, historyError: null };
+  }
 
   const userRef = doc(db, "users", uid);
-  return onSnapshot(
-    userRef,
-    (snap) => {
-      if (!snap.exists()) return;
-      const data = snap.data();
-      if (typeof onUpdate === "function") {
-        onUpdate({
-          uid,
-          ...data,
-          poin: Number(data.poin ?? data.saldo ?? 0),
-          saldo: Number(data.saldo ?? data.poin ?? 0),
-          total_wd: Number(data.total_wd ?? 0),
-          referral_count: Number(data.referral_count ?? 0),
-          referral_bonus: Number(data.referral_bonus ?? 0),
-          daily_streak: Number(data.daily_streak ?? 0)
-        });
-      }
-    },
-    (err) => {
-      console.error("[Features] Gagal memantau user:", err?.code || err?.message);
+  const cooldownMs = SURVEY_CONFIG.dailyBonus.cooldownMs;
+  let grantedReward = 0;
+  let remainingMs = 0;
+  let nextStreakValue = 0;
+  let cycleDayValue = 1;
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(userRef);
+    if (!snap.exists()) throw new Error("Dokumen user tidak ditemukan.");
+
+    const data = snap.data();
+    const now = Date.now();
+    const lastClaim = data.last_daily_claim?.toMillis
+      ? data.last_daily_claim.toMillis()
+      : Number(data.last_daily_claim || 0);
+
+    if (lastClaim && now - lastClaim < cooldownMs) {
+      remainingMs = cooldownMs - (now - lastClaim);
+      grantedReward = 0;
+      return;
     }
-  );
+
+    const prevStreak = Number(data.daily_streak || 0);
+    cycleDayValue = getDailyCycleDay(prevStreak);
+    grantedReward = getDailyStreakReward(cycleDayValue);
+    nextStreakValue = prevStreak + 1;
+
+    const currentSaldo = Number(data.saldo ?? data.poin ?? 0);
+    const currentPoin = Number(data.poin ?? currentSaldo);
+
+    tx.update(userRef, {
+      saldo: currentSaldo + grantedReward,
+      poin: currentPoin + grantedReward,
+      daily_streak: nextStreakValue,
+      last_daily_claim: now
+    });
+  });
+
+  if (grantedReward <= 0) {
+    return { reward: 0, remainingMs, historyItem: null, historyError: null };
+  }
+
+  const { item, error } = await appendPointHistory(uid, {
+    title: `Bonus Harian (Hari ke-${cycleDayValue})`,
+    amount: grantedReward,
+    type: "daily_bonus",
+    note: `Klaim harian streak ke-${nextStreakValue}`
+  });
+
+  return {
+    reward: grantedReward,
+    remainingMs: 0,
+    nextStreak: nextStreakValue,
+    cycleDay: cycleDayValue,
+    historyItem: item,
+    historyError: error
+  };
 }
 
 export async function claimMissionReward(uid, mission) {
-  if (!uid) throw new Error("Sesi pengguna tidak ditemukan.");
-  if (!mission?.id) throw new Error("Data misi tidak valid.");
+  const reward = Number(mission?.reward) || 0;
+  const missionId = mission?.id || `mission-${Date.now()}`;
+  const missionTitle = mission?.title || "Hadiah Misi";
 
-  const reward = Math.max(0, Number(mission.reward) || 0);
-  if (reward <= 0) throw new Error("Reward misi tidak valid.");
-
-  const historyItem = {
-    id: `local-${Date.now()}`,
-    type: "mission",
-    title: mission.title || mission.id,
-    note: "Hadiah misi masuk ke saldo & poin",
-    amount: reward,
-    created_at: Date.now()
-  };
-
-  if (!isFirebaseConfigured) {
-    return { reward, alreadyClaimed: false, historyItem };
+  if (!isFirebaseConfigured || !db || !uid) {
+    const { item, error } = await appendPointHistory(uid, {
+      title: missionTitle,
+      amount: reward,
+      type: "mission",
+      note: "Penyelesaian misi / survei"
+    });
+    return { reward, alreadyClaimed: false, historyItem: item, historyError: error };
   }
 
-  const claimedRef = doc(db, "users", uid, "completed_missions", mission.id);
   const userRef = doc(db, "users", uid);
+  const completedRef = doc(db, "users", uid, "completed_missions", missionId);
+  let alreadyClaimed = false;
 
-  const alreadyClaimed = await runTransaction(db, async (tx) => {
-    const claimedSnap = await tx.get(claimedRef);
-    if (claimedSnap.exists()) return true;
+  await runTransaction(db, async (tx) => {
+    const [userSnap, compSnap] = await Promise.all([tx.get(userRef), tx.get(completedRef)]);
+    if (!userSnap.exists()) throw new Error("Dokumen user tidak ditemukan.");
 
-    const userSnap = await tx.get(userRef);
-    const uData = userSnap.exists() ? userSnap.data() : {};
-    const curSaldo = Number(uData.saldo ?? uData.poin ?? 0);
-    const curPoin = Number(uData.poin ?? curSaldo);
+    const userData = userSnap.data();
+    const list = Array.isArray(userData.completed_missions) ? userData.completed_missions : [];
+    if (compSnap.exists() || list.includes(missionId)) {
+      alreadyClaimed = true;
+      return;
+    }
 
-    tx.set(claimedRef, {
-      mission_id: mission.id,
-      title: mission.title || mission.id,
+    const currentSaldo = Number(userData.saldo ?? userData.poin ?? 0);
+    const currentPoin = Number(userData.poin ?? currentSaldo);
+
+    tx.set(completedRef, {
+      mission_id: missionId,
+      title: missionTitle,
       reward,
       claimed_at: serverTimestamp()
     });
 
-    tx.set(
-      userRef,
-      {
-        poin: curPoin + reward,
-        saldo: curSaldo + reward
-      },
-      { merge: true }
-    );
-
-    return false;
+    tx.update(userRef, {
+      saldo: currentSaldo + reward,
+      poin: currentPoin + reward,
+      completed_missions: [...list, missionId]
+    });
   });
 
   if (alreadyClaimed) {
-    return { reward: 0, alreadyClaimed: true, historyItem: null };
+    return { reward: 0, alreadyClaimed: true, historyItem: null, historyError: null };
   }
 
-  const histRes = await recordPointHistory(uid, {
+  const { item, error } = await appendPointHistory(uid, {
+    title: missionTitle,
+    amount: reward,
     type: "mission",
-    title: mission.title || "Penyelesaian Survei/Misi",
-    note: "Hadiah misi masuk ke saldo & poin",
-    amount: reward
+    note: `Misi selesai: ${missionTitle}`
   });
 
-  return {
-    reward,
-    alreadyClaimed: false,
-    historyError: histRes?.error || null,
-    historyItem
-  };
+  return { reward, alreadyClaimed: false, historyItem: item, historyError: error };
 }
 
-export async function saveProfileSurveyAndClaim(uid, profileSurvey, reward = 20000) {
-  if (!uid) throw new Error("Sesi pengguna tidak ditemukan.");
-  const safeReward = Math.max(0, Number(reward) || 0);
-  if (safeReward <= 0) throw new Error("Nominal reward survei profil tidak valid.");
+export async function saveProfileSurveyAndClaim(uid, surveyData, reward = 20000) {
+  const missionId = "mission-profile";
+  const missionTitle = "Survei Profil Demografi";
+  const safeReward = Number(reward) || 20000;
 
-  const cleanPayload = {
-    age: Number(profileSurvey?.age) || 0,
-    birth_date: String(profileSurvey?.birth_date || "").trim(),
-    birth_year: Number(profileSurvey?.birth_year) || 0,
-    gender: String(profileSurvey?.gender || "").trim(),
-    location: String(profileSurvey?.location || "").trim(),
-    area_type: String(profileSurvey?.area_type || "").trim(),
-    marital_status: String(profileSurvey?.marital_status || "").trim(),
-    children_status: String(profileSurvey?.children_status || "").trim(),
-    education: String(profileSurvey?.education || "").trim(),
-    employment_status: String(profileSurvey?.employment_status || "").trim(),
-    monthly_income: String(profileSurvey?.monthly_income || "").trim(),
-    household_decision: String(profileSurvey?.household_decision || "").trim(),
+  const cleanProfile = {
+    age: Number(surveyData.age),
+    birth_date: String(surveyData.birth_date || "").trim(),
+    birth_year: Number(surveyData.birth_year),
+    gender: String(surveyData.gender || "").trim(),
+    location: String(surveyData.location || "").trim(),
+    area_type: String(surveyData.area_type || "").trim(),
+    marital_status: String(surveyData.marital_status || "").trim(),
+    children_status: String(surveyData.children_status || "").trim(),
+    education: String(surveyData.education || "").trim(),
+    employment_status: String(surveyData.employment_status || "").trim(),
+    monthly_income: String(surveyData.monthly_income || "").trim(),
+    household_decision: String(surveyData.household_decision || "").trim(),
     updated_at: new Date().toISOString()
   };
 
-  const historyItem = {
-    id: `local-${Date.now()}`,
-    type: "profile_survey",
-    title: "Survei Profil Responden",
-    note: "Data profil demografi tersimpan & bonus harian terbuka",
-    amount: safeReward,
-    created_at: Date.now()
-  };
-
-  if (!isFirebaseConfigured) {
-    return { reward: safeReward, alreadyClaimed: false, profileSurvey: cleanPayload, historyItem };
+  if (!isFirebaseConfigured || !db || !uid) {
+    const { item, error } = await appendPointHistory(uid, {
+      title: missionTitle,
+      amount: safeReward,
+      type: "profile_survey",
+      note: `Profil ${cleanProfile.gender}, ${cleanProfile.age} th, ${cleanProfile.location}`
+    });
+    return {
+      reward: safeReward,
+      alreadyClaimed: false,
+      profileSurvey: cleanProfile,
+      historyItem: item,
+      historyError: error
+    };
   }
 
-  const missionId = "mission-profile";
-  const claimedRef = doc(db, "users", uid, "completed_missions", missionId);
   const userRef = doc(db, "users", uid);
+  const completedRef = doc(db, "users", uid, "completed_missions", missionId);
+  let alreadyClaimed = false;
 
-  const alreadyClaimed = await runTransaction(db, async (tx) => {
-    const claimedSnap = await tx.get(claimedRef);
-    const userSnap = await tx.get(userRef);
-    const uData = userSnap.exists() ? userSnap.data() : {};
+  await runTransaction(db, async (tx) => {
+    const [userSnap, compSnap] = await Promise.all([tx.get(userRef), tx.get(completedRef)]);
+    if (!userSnap.exists()) throw new Error("Dokumen user tidak ditemukan.");
 
-    const profilePatch = {
-      profile_survey: cleanPayload,
-      profile_completed: true,
-      profile_updated_at: serverTimestamp()
-    };
+    const userData = userSnap.data();
+    const list = Array.isArray(userData.completed_missions) ? userData.completed_missions : [];
+    const alreadyDone = compSnap.exists() || list.includes(missionId) || Boolean(userData.profile_completed);
 
-    if (claimedSnap.exists()) {
-      tx.set(userRef, profilePatch, { merge: true });
-      return true;
+    if (alreadyDone) {
+      alreadyClaimed = true;
+      tx.set(
+        completedRef,
+        {
+          mission_id: missionId,
+          title: missionTitle,
+          reward: safeReward,
+          profile_survey: cleanProfile,
+          updated_at: serverTimestamp()
+        },
+        { merge: true }
+      );
+      tx.update(userRef, {
+        profile_survey: cleanProfile,
+        profile_completed: true,
+        completed_missions: list.includes(missionId) ? list : [...list, missionId]
+      });
+      return;
     }
 
-    const curSaldo = Number(uData.saldo ?? uData.poin ?? 0);
-    const curPoin = Number(uData.poin ?? curSaldo);
+    const currentSaldo = Number(userData.saldo ?? userData.poin ?? 0);
+    const currentPoin = Number(userData.poin ?? currentSaldo);
 
-    tx.set(claimedRef, {
+    tx.set(completedRef, {
       mission_id: missionId,
-      title: "Lengkapi Survei Profil",
+      title: missionTitle,
       reward: safeReward,
+      profile_survey: cleanProfile,
       claimed_at: serverTimestamp()
     });
 
-    tx.set(
-      userRef,
-      {
-        ...profilePatch,
-        poin: curPoin + safeReward,
-        saldo: curSaldo + safeReward
-      },
-      { merge: true }
-    );
-
-    return false;
+    tx.update(userRef, {
+      saldo: currentSaldo + safeReward,
+      poin: currentPoin + safeReward,
+      profile_survey: cleanProfile,
+      profile_completed: true,
+      completed_missions: [...list, missionId]
+    });
   });
 
   if (alreadyClaimed) {
-    return { reward: 0, alreadyClaimed: true, profileSurvey: cleanPayload, historyItem: null };
+    return {
+      reward: 0,
+      alreadyClaimed: true,
+      profileSurvey: cleanProfile,
+      historyItem: null,
+      historyError: null
+    };
   }
 
-  const histRes = await recordPointHistory(uid, {
+  const { item, error } = await appendPointHistory(uid, {
+    title: missionTitle,
+    amount: safeReward,
     type: "profile_survey",
-    title: "Survei Profil Responden",
-    note: "Data profil demografi tersimpan & bonus harian terbuka",
-    amount: safeReward
+    note: `Profil ${cleanProfile.gender}, ${cleanProfile.age} th, ${cleanProfile.location}`
   });
 
   return {
     reward: safeReward,
     alreadyClaimed: false,
-    profileSurvey: cleanPayload,
-    historyError: histRes?.error || null,
-    historyItem
-  };
-}
-
-export async function getCompletedMissionIds(uid) {
-  if (!isFirebaseConfigured || !uid) return new Set();
-  const snap = await getDocs(collection(db, "users", uid, "completed_missions"));
-  const ids = new Set();
-  snap.forEach((d) => ids.add(d.id));
-  return ids;
-}
-
-export async function claimDailyBonus(uid, knownCompletedIds = null) {
-  if (!uid) throw new Error("Sesi pengguna tidak ditemukan.");
-
-  let completedSet = knownCompletedIds;
-  if (!completedSet && isFirebaseConfigured) {
-    completedSet = await getCompletedMissionIds(uid);
-  }
-
-  if (!hasCompletedAnySurvey(completedSet || new Set())) {
-    return {
-      reward: 0,
-      remainingMs: 0,
-      surveyRequired: true,
-      nextStreak: 0,
-      historyItem: null
-    };
-  }
-
-  if (!isFirebaseConfigured) {
-    const reward = getDailyStreakReward(1);
-    return {
-      reward,
-      remainingMs: 0,
-      surveyRequired: false,
-      nextStreak: 1,
-      historyItem: {
-        id: `local-${Date.now()}`,
-        type: "daily_bonus",
-        title: "Bonus Harian (Hari ke-1)",
-        note: "Klaim bonus harian setelah menyelesaikan survei",
-        amount: reward,
-        created_at: Date.now()
-      }
-    };
-  }
-
-  const userRef = doc(db, "users", uid);
-  const nowMs = Date.now();
-
-  const txResult = await runTransaction(db, async (tx) => {
-    const snap = await tx.get(userRef);
-    const data = snap.exists() ? snap.data() : {};
-    const lastMs = toMillis(data.last_daily_claim);
-
-    if (data.last_daily_claim && nowMs - lastMs < ONE_DAY_MS) {
-      return {
-        blocked: true,
-        remainingMs: ONE_DAY_MS - (nowMs - lastMs),
-        nextStreak: Number(data.daily_streak || 0),
-        amount: 0
-      };
-    }
-
-    const nextStreak = (Number(data.daily_streak || 0) % SURVEY_CONFIG.dailyBonus.cycleDays) + 1;
-    const amount = getDailyStreakReward(nextStreak);
-    const curSaldo = Number(data.saldo ?? data.poin ?? 0);
-    const curPoin = Number(data.poin ?? curSaldo);
-
-    tx.set(
-      userRef,
-      {
-        poin: curPoin + amount,
-        saldo: curSaldo + amount,
-        daily_streak: nextStreak,
-        last_daily_claim: serverTimestamp()
-      },
-      { merge: true }
-    );
-
-    return { blocked: false, remainingMs: 0, nextStreak, amount };
-  });
-
-  if (txResult.blocked) {
-    return {
-      reward: 0,
-      remainingMs: txResult.remainingMs,
-      surveyRequired: false,
-      nextStreak: txResult.nextStreak,
-      historyItem: null
-    };
-  }
-
-  const histRes = await recordPointHistory(uid, {
-    type: "daily_bonus",
-    title: `Bonus Harian (Hari ke-${txResult.nextStreak})`,
-    note: "Klaim bonus harian setelah menyelesaikan survei",
-    amount: txResult.amount
-  });
-
-  return {
-    reward: txResult.amount,
-    remainingMs: 0,
-    surveyRequired: false,
-    nextStreak: txResult.nextStreak,
-    historyError: histRes?.error || null,
-    historyItem: {
-      id: `local-${Date.now()}`,
-      type: "daily_bonus",
-      title: `Bonus Harian (Hari ke-${txResult.nextStreak})`,
-      note: "Klaim bonus harian setelah menyelesaikan survei",
-      amount: txResult.amount,
-      created_at: Date.now()
-    }
-  };
-}
-
-export async function applyReferralCode(userUid, rawCode) {
-  const normalizedInput = normalizeReferralCode(rawCode);
-  if (!normalizedInput) {
-    return { applied: false, reason: "Kode referral kosong." };
-  }
-
-  if (!isFirebaseConfigured || !userUid) {
-    return { applied: false, reason: "Firebase belum aktif." };
-  }
-
-  const currentUserRef = doc(db, "users", userUid);
-
-  return runTransaction(db, async (tx) => {
-    const currentSnap = await tx.get(currentUserRef);
-    const currentData = currentSnap.exists() ? currentSnap.data() : {};
-
-    if (currentData.referred_by || currentData.referral_claimed) {
-      return { applied: false, reason: "Akun ini sudah pernah memakai kode referral." };
-    }
-
-    const ownCode = normalizeReferralCode(currentData.referral_code || getReferralCode(userUid));
-    if (ownCode && ownCode === normalizedInput) {
-      return { applied: false, reason: "Tidak bisa memakai kode referral milik sendiri." };
-    }
-
-    if (!normalizedInput.startsWith("SP") || normalizedInput.length < 4) {
-      return { applied: false, reason: "Format kode referral tidak valid (contoh: SP-ABC123)." };
-    }
-
-    tx.set(
-      currentUserRef,
-      {
-        referred_code_input: normalizedInput,
-        referral_claimed: true,
-        referral_claimed_at: serverTimestamp()
-      },
-      { merge: true }
-    );
-
-    return { applied: true, bonus: 0, code: normalizedInput };
-  });
-}
-
-export async function settleReferralBonusOnApprove(withdrawerUid, withdrawAmount, wdDocId = "") {
-  const amount = Math.max(0, Number(withdrawAmount) || 0);
-  if (!isFirebaseConfigured || !withdrawerUid || amount <= 0) {
-    return { bonus: 0, referrerUid: null, alreadySettled: false };
-  }
-
-  const userSnap = await getDoc(doc(db, "users", withdrawerUid));
-  if (!userSnap.exists()) {
-    return { bonus: 0, referrerUid: null, alreadySettled: false };
-  }
-
-  const userData = userSnap.data() || {};
-  let referrerUid = String(userData.referred_by || "").trim();
-  const targetCode = normalizeReferralCode(userData.referred_code_input || "");
-
-  if (!referrerUid && targetCode) {
-    const usersSnap = await getDocs(collection(db, "users"));
-    usersSnap.forEach((uDoc) => {
-      if (referrerUid || uDoc.id === withdrawerUid) return;
-      const uData = uDoc.data() || {};
-      const uCode = normalizeReferralCode(uData.referral_code || getReferralCode(uDoc.id));
-      if (uCode && uCode === targetCode) {
-        referrerUid = uDoc.id;
-      }
-    });
-  }
-
-  if (!referrerUid || referrerUid === withdrawerUid) {
-    return { bonus: 0, referrerUid: null, alreadySettled: false };
-  }
-
-  const bonus = Math.floor(amount * APP_CONFIG.referralWithdrawRate);
-  if (bonus <= 0) {
-    return { bonus: 0, referrerUid, alreadySettled: false };
-  }
-
-  const wdRef = wdDocId ? doc(db, "withdrawals", wdDocId) : null;
-  const refUserRef = doc(db, "users", referrerUid);
-
-  const txOutcome = await runTransaction(db, async (tx) => {
-    if (wdRef) {
-      const wdSnap = await tx.get(wdRef);
-      if (wdSnap.exists() && wdSnap.data()?.referral_rewarded === true) {
-        return {
-          alreadySettled: true,
-          bonus: Number(wdSnap.data()?.referral_bonus_amount || 0),
-          referrerUid: wdSnap.data()?.referral_uid || referrerUid
-        };
-      }
-    }
-
-    const refSnap = await tx.get(refUserRef);
-    const refData = refSnap.exists() ? refSnap.data() : {};
-    const curSaldo = Number(refData.saldo ?? refData.poin ?? 0);
-    const curPoin = Number(refData.poin ?? curSaldo);
-    const curRefBonus = Number(refData.referral_bonus ?? 0);
-
-    tx.set(
-      refUserRef,
-      {
-        poin: curPoin + bonus,
-        saldo: curSaldo + bonus,
-        referral_bonus: curRefBonus + bonus
-      },
-      { merge: true }
-    );
-
-    if (wdRef) {
-      tx.set(
-        wdRef,
-        {
-          referral_rewarded: true,
-          referral_uid: referrerUid,
-          referral_bonus_amount: bonus,
-          referral_settled_at: serverTimestamp()
-        },
-        { merge: true }
-      );
-    }
-
-    return { alreadySettled: false, bonus, referrerUid };
-  });
-
-  if (!txOutcome.alreadySettled && txOutcome.bonus > 0) {
-    await recordPointHistory(referrerUid, {
-      type: "referral_bonus",
-      title: "Bonus Referral 10%",
-      note: `Dari penarikan dana teman yang disetujui (${formatRupiahSafe(amount)})`,
-      amount: txOutcome.bonus
-    });
-  }
-
-  return {
-    bonus: txOutcome.bonus,
-    referrerUid: txOutcome.referrerUid,
-    alreadySettled: txOutcome.alreadySettled
+    profileSurvey: cleanProfile,
+    historyItem: item,
+    historyError: error
   };
 }
