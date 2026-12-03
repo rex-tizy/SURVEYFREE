@@ -1,7 +1,11 @@
-import { doc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { db } from "./firebaseConfig.js";
+import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {
+  doc,
+  getDoc,
+  onSnapshot
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { auth, db } from "./firebaseConfig.js";
 import { APP_CONFIG } from "./config.js";
-import { subscribeAuthState, logoutUser } from "./auth.js";
 import { claimDailyBonus } from "./engagement.js";
 import { getSurveyProviders, openSurveyProvider } from "./surveyProviders.js";
 import { submitProfileSurvey, subscribeUserTransactions, fetchLeaderboard } from "./features.js";
@@ -27,7 +31,7 @@ function showDashAlert(message, isError = false) {
 }
 
 function renderBalanceGoal(balance = 0, points = 0, totalWithdrawn = 0) {
-  const minWithdraw = Number(APP_CONFIG.minWithdraw || 100000);
+  const minWithdraw = Number(APP_CONFIG?.minWithdraw || 100000);
   const current = Math.max(0, Number(balance || 0));
   const pct = Math.min(100, Math.round((current / minWithdraw) * 100));
   const remaining = Math.max(0, minWithdraw - current);
@@ -74,7 +78,7 @@ function renderProviders(uid) {
   if (!container) return;
 
   const providers = getSurveyProviders(uid);
-  if (!providers.length) {
+  if (!providers || !providers.length) {
     container.innerHTML = `<p class="text-xs text-slate-500">Belum ada penyedia survei aktif.</p>`;
     return;
   }
@@ -171,7 +175,7 @@ export function initDashboardApp() {
   let stopUserListener = null;
   let stopTxListener = null;
 
-  subscribeAuthState((user, profile) => {
+  onAuthStateChanged(auth, async (user) => {
     if (typeof stopUserListener === "function") {
       stopUserListener();
       stopUserListener = null;
@@ -183,25 +187,43 @@ export function initDashboardApp() {
 
     if (!user) {
       activeUid = "";
-      const path = window.location.pathname || "";
-      if (path.endsWith("dashboard.html") || path.endsWith("/dashboard")) {
-        window.location.replace("./index.html");
-      }
+      window.location.replace("./index.html");
       return;
     }
 
     activeUid = user.uid;
-    applyProfileToUI(user, profile || {});
+
+    // Render langsung tanpa nunggu Firestore biar nggak nyangkut "Memuat akun..."
+    const instantProfile = {
+      displayName: user.displayName || (user.email ? user.email.split("@")[0] : "Pengguna"),
+      points: 0,
+      balance: 0,
+      totalWithdrawn: 0,
+      referralCode: "SP-MEMBER"
+    };
+    applyProfileToUI(user, instantProfile);
     renderProviders(activeUid);
     renderCommunityBoard();
 
+    const userRef = doc(db, "users", activeUid);
+
+    getDoc(userRef)
+      .then((snap) => {
+        if (snap.exists() && activeUid === user.uid) {
+          applyProfileToUI(user, snap.data());
+        }
+      })
+      .catch((err) => {
+        console.warn("getDoc users:", err?.message || err);
+      });
+
     try {
-      const userRef = doc(db, "users", activeUid);
       stopUserListener = onSnapshot(
         userRef,
         (snap) => {
-          if (!snap.exists()) return;
-          applyProfileToUI(user, { ...(profile || {}), ...snap.data() });
+          if (snap.exists() && activeUid === user.uid) {
+            applyProfileToUI(user, snap.data());
+          }
         },
         (err) => {
           console.warn("onSnapshot users:", err?.message || err);
@@ -223,7 +245,7 @@ export function initDashboardApp() {
   });
 
   document.querySelector("#btnLogout")?.addEventListener("click", async () => {
-    await logoutUser().catch(() => {});
+    await signOut(auth).catch(() => {});
     window.location.replace("./index.html");
   });
 
@@ -299,7 +321,8 @@ export function initDashboardApp() {
 
     const amount = document.querySelector("#wdAmount")?.value || 0;
     const accountNumber = document.querySelector("#wdTarget")?.value || "";
-    const accountName = document.querySelector("#userGreeting")?.textContent?.replace(/^Halo,\s*/i, "") || "Pengguna";
+    const accountName =
+      document.querySelector("#userGreeting")?.textContent?.replace(/^Halo,\s*/i, "") || "Pengguna";
 
     const res = await submitWithdrawRequest({
       uid: activeUid,
