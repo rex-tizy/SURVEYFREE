@@ -77,8 +77,8 @@
             Rating Tertinggi
           </span>
         </div>
-        <div class="text-2xl font-extrabold text-slate-900 mb-1">Rp4.032</div>
-        <p class="text-xs text-slate-500 mb-4">Survei singkat harian untuk menambah saldo akunmu.</p>
+        <div class="text-2xl font-extrabold text-slate-900 mb-1">Rp25.000</div>
+        <p class="text-xs text-slate-500 mb-4">Survei singkat harian untuk menambah saldo & poin akunmu.</p>
         <button
           id="btnStartSurvey"
           type="button"
@@ -88,16 +88,34 @@
         </button>
       </div>
 
+      <!-- Kartu Bonus Harian -->
+      <div class="rounded-3xl bg-white border border-skysoft/80 p-5 shadow-sm">
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <span class="text-xs font-bold uppercase tracking-wide text-slate-500">Bonus Login Harian</span>
+          <span class="px-2.5 py-1 rounded-full bg-skysoft text-slate-900 text-xs font-bold">+Rp10.000</span>
+        </div>
+        <p id="dailyBonusStatus" class="text-xs text-slate-600 mb-3">
+          Klaim bonus harian setiap 24 jam sekali untuk mempercepat target penarikan.
+        </p>
+        <button
+          id="btnClaimDaily"
+          type="button"
+          class="w-full py-3 rounded-2xl bg-skysoft hover:bg-[#99CCE0] text-slate-900 font-bold text-sm border border-skydeep/20 transition"
+        >
+          Klaim Bonus Harian
+        </button>
+      </div>
+
       <!-- Kartu Game / Tugas -->
       <div class="rounded-3xl bg-white border border-skysoft/80 p-5 shadow-sm">
         <p class="text-xs font-semibold text-slate-500 mb-1">Main game & selesaikan misi</p>
-        <div class="text-xl font-extrabold text-slate-900 mb-3">Dapatkan hingga Rp350.596</div>
+        <div class="text-xl font-extrabold text-slate-900 mb-3">Total Misi Tersedia: Rp75.000</div>
         <button
           id="btnGoGame"
           type="button"
           class="w-full py-3 rounded-2xl bg-skysoft hover:bg-[#99CCE0] text-slate-900 font-bold text-sm border border-skydeep/20 transition"
         >
-          Temukan Game
+          Temukan Game & Misi
         </button>
       </div>
     </section>
@@ -110,7 +128,7 @@
         </div>
         <h2 class="text-lg font-bold text-slate-900">Undang Teman</h2>
         <p class="text-xs text-slate-600 mt-1">
-          Ajak teman bergabung dan dapatkan bonus dari setiap aktivitas temanmu.
+          Ajak teman bergabung dan dapatkan 10% dari setiap penarikan dana yang dilakukan temanmu.
         </p>
 
         <div class="grid grid-cols-2 gap-3 mt-5 text-center">
@@ -146,7 +164,7 @@
         <div>
           <h3 class="text-sm font-bold text-slate-900">Punya Kode Referral Teman?</h3>
           <p class="text-xs text-slate-500 mt-0.5">
-            Masukkan kode temanmu untuk mendapatkan bonus poin & saldo.
+            Hubungkan kode temanmu. Temanmu akan mendapat 10% bonus saat kamu menarik dana.
           </p>
         </div>
         <div class="flex gap-2">
@@ -178,15 +196,23 @@
           <span class="font-bold text-slate-900">100 Poin = Rp1.000</span>
         </div>
         <p class="text-xs text-slate-600 mt-4 leading-relaxed">
-          Pilih misi atau game ringan untuk menambah saldo sebelum melakukan penarikan dana.
+          Selesaikan misi dan mini game di bawah ini untuk menambah saldo & poin menuju batas penarikan Rp100.000.
         </p>
         <button
           id="btnExploreGame"
           type="button"
           class="w-full mt-4 py-3 rounded-2xl bg-skysoft hover:bg-[#99CCE0] text-slate-900 font-bold text-sm border border-skydeep/30 transition"
         >
-          Jelajahi Game
+          Muat Ulang Daftar Misi
         </button>
+      </div>
+
+      <!-- Daftar Misi Aktif -->
+      <div class="rounded-3xl bg-white border border-skysoft p-5 shadow-sm space-y-3">
+        <h2 class="text-sm font-bold text-slate-900">Daftar Misi & Mini Game</h2>
+        <div id="missionsList" class="space-y-3">
+          <p class="text-xs text-slate-500">Memuat daftar misi...</p>
+        </div>
       </div>
     </section>
 
