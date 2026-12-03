@@ -140,6 +140,32 @@
           Salin Kode & Tautan
         </button>
       </div>
+
+      <!-- Masukkan Kode Referral Orang Lain -->
+      <div class="rounded-3xl bg-white border border-skysoft p-5 shadow-sm space-y-3">
+        <div>
+          <h3 class="text-sm font-bold text-slate-900">Punya Kode Referral Teman?</h3>
+          <p class="text-xs text-slate-500 mt-0.5">
+            Masukkan kode temanmu untuk mendapatkan bonus poin & saldo.
+          </p>
+        </div>
+        <div class="flex gap-2">
+          <input
+            id="inputReferralCode"
+            type="text"
+            placeholder="Contoh: SP-MOEK93"
+            class="flex-1 px-4 py-2.5 rounded-xl bg-skypale/60 border border-skysoft focus:outline-none focus:ring-2 focus:ring-skydeep text-sm uppercase"
+          />
+          <button
+            id="btnApplyReferral"
+            type="button"
+            class="px-4 py-2.5 rounded-xl bg-skysoft hover:bg-[#99CCE0] text-slate-900 font-bold text-xs border border-skydeep/20 transition whitespace-nowrap"
+          >
+            Pakai Kode
+          </button>
+        </div>
+        <p id="referralStatusMsg" class="hidden text-xs font-medium"></p>
+      </div>
     </section>
 
     <!-- TAB 3: GAME -->
