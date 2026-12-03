@@ -14,6 +14,17 @@ import {
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const REFERRAL_WITHDRAW_RATE = 0.1; // 10% dari penarikan untuk pengundang
 
+// Atur nominal reward survei & misi langsung di sini
+export const SURVEY_CONFIG = {
+  featuredSurvey: {
+    id: "quick-survey-featured",
+    title: "Survei Unggulan Beranda",
+    desc: "Survei singkat 3 menit dari kartu beranda.",
+    reward: 20000
+  },
+  dailyBonusReward: 10000
+};
+
 export const DEFAULT_MISSIONS = [
   {
     id: "mission-profile",
@@ -25,13 +36,13 @@ export const DEFAULT_MISSIONS = [
     id: "mission-survey-1",
     title: "Survei Kebiasaan Belanja Harian",
     desc: "Jawab survei singkat 2 menit seputar belanja kebutuhan harian.",
-    reward: 35000
+    reward: 25000
   },
   {
     id: "mission-game-1",
     title: "Main Mini Game Skor Target",
     desc: "Selesaikan putaran mini game harian untuk tambahan poin.",
-    reward: 15000
+    reward: 20000
   }
 ];
 
@@ -137,7 +148,7 @@ export async function getCompletedMissionIds(uid) {
   return ids;
 }
 
-export async function claimDailyBonus(uid, reward = 10000) {
+export async function claimDailyBonus(uid, reward = SURVEY_CONFIG.dailyBonusReward) {
   if (!uid) throw new Error("Sesi pengguna tidak ditemukan.");
   const amount = Math.max(0, Number(reward) || 0);
 
@@ -167,10 +178,6 @@ export async function claimDailyBonus(uid, reward = 10000) {
   return { reward: amount, remainingMs: 0 };
 }
 
-/**
- * Hubungkan akun ke kode referral teman.
- * Bonus tidak diberikan di awal, melainkan 10% dari setiap penarikan akun yang memakai kode.
- */
 export async function applyReferralCode(userUid, rawCode) {
   const normalizedInput = normalizeReferralCode(rawCode);
   if (!normalizedInput) {
@@ -227,9 +234,6 @@ export async function applyReferralCode(userUid, rawCode) {
   return { applied: true, bonus: 0, referrerUid };
 }
 
-/**
- * Kirim bonus 10% dari nominal penarikan ke akun pengundang (referrer) jika ada.
- */
 export async function rewardReferrerOnWithdraw(withdrawerUid, withdrawAmount) {
   const amount = Math.max(0, Number(withdrawAmount) || 0);
   if (!isFirebaseConfigured || !withdrawerUid || amount <= 0) {
