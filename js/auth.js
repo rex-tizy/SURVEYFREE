@@ -10,8 +10,10 @@ import {
   doc,
   setDoc,
   getDoc,
+  updateDoc,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+import { applyReferralCode, getReferralCode } from "./features.js";
 
 const DEMO_SESSION_KEY = "surveypoin_demo_user";
 
@@ -54,11 +56,13 @@ function normalizeUserData(rawData, fallbackUser) {
     poin: 0,
     saldo: 0,
     total_wd: 0,
+    referral_code: getReferralCode(fallbackUser?.uid || ""),
     status_akun: "aktif"
   };
 
   const merged = rawData ? { ...base, ...rawData } : base;
   merged.uid = rawData?.uid || fallbackUser?.uid || merged.uid || "";
+  merged.referral_code = merged.referral_code || getReferralCode(merged.uid);
   return merged;
 }
 
@@ -76,15 +80,19 @@ if (registerForm) {
     const nama = document.getElementById("regName").value.trim();
     const email = document.getElementById("regEmail").value.trim();
     const password = document.getElementById("regPassword").value;
+    const refInput = document.getElementById("regReferral");
+    const refCode = refInput ? refInput.value.trim().toUpperCase() : "";
 
     if (!isFirebaseConfigured) {
+      const demoUid = "demo-" + Date.now();
       setDemoUser({
-        uid: "demo-" + Date.now(),
+        uid: demoUid,
         nama,
         email,
         poin: 0,
         saldo: 0,
         total_wd: 0,
+        referral_code: getReferralCode(demoUid),
         status_akun: "aktif"
       });
       window.location.href = "./dashboard.html";
@@ -96,6 +104,8 @@ if (registerForm) {
       await updateProfile(cred.user, { displayName: nama });
       setDemoUser(null);
 
+      const myRefCode = getReferralCode(cred.user.uid);
+
       await setDoc(doc(db, "users", cred.user.uid), {
         uid: cred.user.uid,
         nama,
@@ -103,9 +113,18 @@ if (registerForm) {
         poin: 0,
         saldo: 0,
         total_wd: 0,
+        referral_code: myRefCode,
         status_akun: "aktif",
         created_at: serverTimestamp()
       });
+
+      if (refCode) {
+        try {
+          await applyReferralCode(cred.user.uid, refCode);
+        } catch (refErr) {
+          console.error("Gagal menerapkan kode referral:", refErr);
+        }
+      }
 
       showAuthAlert("Akun berhasil dibuat! Mengalihkan...", "success");
       window.location.href = "./dashboard.html";
@@ -131,6 +150,7 @@ if (loginForm) {
         poin: 0,
         saldo: 0,
         total_wd: 0,
+        referral_code: getReferralCode("demo-member"),
         status_akun: "aktif"
       });
       window.location.href = "./dashboard.html";
@@ -148,6 +168,12 @@ if (loginForm) {
         await signOut(auth);
         showAuthAlert("Akun ini diblokir.", "error");
         return;
+      }
+
+      if (data && !data.referral_code) {
+        await updateDoc(doc(db, "users", cred.user.uid), {
+          referral_code: getReferralCode(cred.user.uid)
+        });
       }
 
       window.location.href = "./dashboard.html";
