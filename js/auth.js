@@ -1,240 +1,162 @@
-import { auth, db, isFirebaseConfigured } from "./firebaseConfig.js";
 import {
   createUserWithEmailAndPassword,
+  onAuthStateChanged,
   signInWithEmailAndPassword,
   signOut,
-  onAuthStateChanged,
   updateProfile
-} from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
+  collection,
   doc,
-  setDoc,
   getDoc,
-  updateDoc,
-  serverTimestamp
-} from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
-import { applyReferralCode, getReferralCode } from "./features.js";
+  getDocs,
+  query,
+  serverTimestamp,
+  setDoc,
+  where
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { auth, db } from "./firebaseConfig.js";
 
-const DEMO_SESSION_KEY = "surveypoin_demo_user";
-
-function showAuthAlert(message, type = "info") {
-  const box = document.getElementById("alertBox");
-  if (!box) return;
-
-  const styles = {
-    error: "bg-rose-100 text-rose-800 border border-rose-300",
-    success: "bg-emerald-100 text-emerald-800 border border-emerald-300",
-    info: "bg-skypale text-slate-800 border border-skysoft"
-  };
-
-  box.className = `mb-4 p-3 rounded-xl text-xs font-medium ${styles[type] || styles.info}`;
-  box.textContent = message;
-  box.classList.remove("hidden");
+function generateReferralCode(uid = "") {
+  const cleanSeed = String(uid || "").replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 5);
+  const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
+  return `SP${cleanSeed || "USER"}${rand}`;
 }
 
-function getDemoUser() {
+async function findReferrerUidByCode(code) {
+  const cleanCode = String(code || "").trim().toUpperCase();
+  if (!cleanCode) return "";
+
   try {
-    return JSON.parse(localStorage.getItem(DEMO_SESSION_KEY) || "null");
+    const q = query(collection(db, "users"), where("referralCode", "==", cleanCode));
+    const snap = await getDocs(q);
+    if (snap.empty) return "";
+    return snap.docs[0].id;
   } catch {
-    return null;
+    return "";
   }
 }
 
-function setDemoUser(userData) {
-  if (!userData) {
-    localStorage.removeItem(DEMO_SESSION_KEY);
-  } else {
-    localStorage.setItem(DEMO_SESSION_KEY, JSON.stringify(userData));
-  }
-}
+export async function ensureUserProfileDoc(user, options = {}) {
+  if (!user || !user.uid) return null;
 
-function normalizeUserData(rawData, fallbackUser) {
-  const base = {
-    uid: fallbackUser?.uid || "",
-    nama: fallbackUser?.displayName || fallbackUser?.nama || "Member",
-    email: fallbackUser?.email || "",
-    poin: 0,
-    saldo: 0,
-    total_wd: 0,
-    referral_code: getReferralCode(fallbackUser?.uid || ""),
-    status_akun: "aktif"
+  const userRef = doc(db, "users", user.uid);
+  const snap = await getDoc(userRef);
+
+  if (snap.exists()) {
+    return { id: snap.id, ...snap.data() };
+  }
+
+  const referrerUid = options.referralCode
+    ? await findReferrerUidByCode(options.referralCode)
+    : "";
+
+  const newProfile = {
+    uid: user.uid,
+    email: user.email || "",
+    displayName: options.displayName || user.displayName || (user.email ? user.email.split("@")[0] : "Pengguna"),
+    role: "user",
+    points: 0,
+    balance: 0,
+    dailyStreak: 0,
+    lastDailyClaimDate: "",
+    referralCode: generateReferralCode(user.uid),
+    referredBy: referrerUid || "",
+    profileSurvey: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
   };
 
-  const merged = rawData ? { ...base, ...rawData } : base;
-  merged.uid = rawData?.uid || fallbackUser?.uid || merged.uid || "";
-  merged.referral_code = merged.referral_code || getReferralCode(merged.uid);
-  return merged;
+  await setDoc(userRef, newProfile, { merge: true });
+  return { id: user.uid, ...newProfile };
 }
 
-const registerForm = document.getElementById("registerForm");
-if (registerForm) {
-  if (!isFirebaseConfigured) {
-    showAuthAlert(
-      "Mode awal aktif (Firebase belum dikonfigurasi). Kamu bisa tes masuk atau daftar dulu.",
-      "info"
-    );
+export async function registerUser({ email, password, displayName = "", referralCode = "" }) {
+  const cleanEmail = String(email || "").trim();
+  const cleanPassword = String(password || "");
+  const cleanName = String(displayName || "").trim();
+
+  if (!cleanEmail || cleanPassword.length < 6) {
+    return {
+      ok: false,
+      message: "Email wajib diisi dan kata sandi minimal 6 karakter."
+    };
   }
 
-  registerForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const nama = document.getElementById("regName").value.trim();
-    const email = document.getElementById("regEmail").value.trim();
-    const password = document.getElementById("regPassword").value;
-
-    if (!isFirebaseConfigured) {
-      const demoUid = "demo-" + Date.now();
-      setDemoUser({
-        uid: demoUid,
-        nama,
-        email,
-        poin: 0,
-        saldo: 0,
-        total_wd: 0,
-        referral_code: getReferralCode(demoUid),
-        status_akun: "aktif"
-      });
-      window.location.href = "./dashboard.html";
-      return;
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, cleanEmail, cleanPassword);
+    if (cleanName) {
+      await updateProfile(cred.user, { displayName: cleanName });
     }
 
-    try {
-      const cred = await createUserWithEmailAndPassword(auth, email, password);
-      await updateProfile(cred.user, { displayName: nama });
-      setDemoUser(null);
-
-      await setDoc(doc(db, "users", cred.user.uid), {
-        uid: cred.user.uid,
-        nama,
-        email,
-        poin: 0,
-        saldo: 0,
-        total_wd: 0,
-        referral_code: getReferralCode(cred.user.uid),
-        status_akun: "aktif",
-        created_at: serverTimestamp()
-      });
-
-      showAuthAlert("Akun berhasil dibuat! Mengalihkan...", "success");
-      window.location.href = "./dashboard.html";
-    } catch (err) {
-      showAuthAlert(`Gagal daftar: ${err.code || err.message}`, "error");
-    }
-  });
-}
-
-const loginForm = document.getElementById("loginForm");
-if (loginForm) {
-  loginForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const email = document.getElementById("loginEmail").value.trim();
-    const password = document.getElementById("loginPassword").value;
-    const refInput = document.getElementById("loginReferral");
-    const refCode = refInput ? refInput.value.trim() : "";
-
-    if (!isFirebaseConfigured) {
-      const fallbackName = email.split("@")[0] || "Member";
-      setDemoUser({
-        uid: "demo-member",
-        nama: fallbackName,
-        email,
-        poin: 0,
-        saldo: 0,
-        total_wd: 0,
-        referral_code: getReferralCode("demo-member"),
-        status_akun: "aktif"
-      });
-      window.location.href = "./dashboard.html";
-      return;
-    }
-
-    try {
-      const cred = await signInWithEmailAndPassword(auth, email, password);
-      setDemoUser(null);
-
-      const userRef = doc(db, "users", cred.user.uid);
-      const snap = await getDoc(userRef);
-      const data = snap.exists() ? snap.data() : null;
-
-      if (data && data.status_akun === "banned") {
-        await signOut(auth);
-        showAuthAlert("Akun ini diblokir.", "error");
-        return;
-      }
-
-      if (data && !data.referral_code) {
-        await updateDoc(userRef, {
-          referral_code: getReferralCode(cred.user.uid)
-        });
-      }
-
-      if (refCode) {
-        const refResult = await applyReferralCode(cred.user.uid, refCode);
-        if (!refResult.applied && refResult.reason) {
-          showAuthAlert(`Login berhasil, tetapi kode referral tidak dipakai: ${refResult.reason}`, "info");
-          setTimeout(() => {
-            window.location.href = "./dashboard.html";
-          }, 1200);
-          return;
-        }
-      }
-
-      window.location.href = "./dashboard.html";
-    } catch (err) {
-      showAuthAlert(`Gagal masuk: ${err.code || err.message}`, "error");
-    }
-  });
-}
-
-export function watchSession(onReady) {
-  if (!isFirebaseConfigured) {
-    const demo = normalizeUserData(getDemoUser(), {
-      uid: "demo-member",
-      nama: "Member",
-      email: "member@surveypoin.local"
+    const profile = await ensureUserProfileDoc(cred.user, {
+      displayName: cleanName,
+      referralCode
     });
-    setDemoUser(demo);
-    onReady(demo);
-    return;
+
+    return {
+      ok: true,
+      user: cred.user,
+      profile,
+      message: "Pendaftaran akun berhasil."
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err?.message || "Gagal mendaftarkan akun."
+    };
+  }
+}
+
+export async function loginUser({ email, password }) {
+  const cleanEmail = String(email || "").trim();
+  const cleanPassword = String(password || "");
+
+  if (!cleanEmail || !cleanPassword) {
+    return {
+      ok: false,
+      message: "Email dan kata sandi wajib diisi."
+    };
   }
 
-  onAuthStateChanged(auth, async (user) => {
-    if (!user) {
-      window.location.href = "./index.html";
-      return;
-    }
+  try {
+    const cred = await signInWithEmailAndPassword(auth, cleanEmail, cleanPassword);
+    const profile = await ensureUserProfileDoc(cred.user);
 
-    setDemoUser(null);
-
-    let rawData = null;
-    try {
-      const snap = await getDoc(doc(db, "users", user.uid));
-      if (snap.exists()) {
-        rawData = snap.data();
-      }
-    } catch (err) {
-      console.error("Gagal membaca profil user di Firestore:", err);
-    }
-
-    const userData = normalizeUserData(rawData, user);
-
-    if (userData.status_akun === "banned") {
-      await signOut(auth);
-      window.location.href = "./index.html";
-      return;
-    }
-
-    onReady(userData);
-  });
+    return {
+      ok: true,
+      user: cred.user,
+      profile,
+      message: "Berhasil masuk."
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err?.message || "Gagal masuk ke akun."
+    };
+  }
 }
 
 export async function logoutUser() {
-  setDemoUser(null);
-  if (!isFirebaseConfigured) {
-    window.location.href = "./index.html";
-    return;
+  try {
+    await signOut(auth);
+    return { ok: true, message: "Berhasil keluar dari akun." };
+  } catch (err) {
+    return { ok: false, message: err?.message || "Gagal keluar dari akun." };
   }
-  await signOut(auth);
-  window.location.href = "./index.html";
 }
 
-export { getDemoUser, setDemoUser };
+export function subscribeAuthState(callback) {
+  return onAuthStateChanged(auth, async (user) => {
+    if (!user) {
+      callback(null, null);
+      return;
+    }
+    try {
+      const profile = await ensureUserProfileDoc(user);
+      callback(user, profile);
+    } catch {
+      callback(user, null);
+    }
+  });
+}
