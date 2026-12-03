@@ -12,7 +12,9 @@ export const firebaseConfig = {
   measurementId: "G-VM0ED7E3VJ"
 };
 
-export const isFirebaseConfigured = true;
+export const isFirebaseConfigured = Boolean(
+  firebaseConfig.apiKey && firebaseConfig.projectId
+);
 
 export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
