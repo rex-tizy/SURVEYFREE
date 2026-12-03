@@ -14,7 +14,12 @@ import {
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const REFERRAL_WITHDRAW_RATE = 0.1; // 10% dari penarikan untuk pengundang
 
-// Atur nominal reward survei & misi langsung di sini
+const SURVEY_MISSION_IDS = new Set([
+  "quick-survey-featured",
+  "mission-profile",
+  "mission-survey-1"
+]);
+
 export const SURVEY_CONFIG = {
   featuredSurvey: {
     id: "quick-survey-featured",
@@ -22,7 +27,11 @@ export const SURVEY_CONFIG = {
     desc: "Survei singkat 3 menit dari kartu beranda.",
     reward: 20000
   },
-  dailyBonusReward: 10000
+  dailyBonus: {
+    regularReward: 500,
+    day7Reward: 1000,
+    cycleDays: 7
+  }
 };
 
 export const DEFAULT_MISSIONS = [
@@ -30,7 +39,7 @@ export const DEFAULT_MISSIONS = [
     id: "mission-profile",
     title: "Lengkapi Survei Profil",
     desc: "Isi data profil survei singkat untuk membuka lebih banyak misi.",
-    reward: 25000
+    reward: 20000
   },
   {
     id: "mission-survey-1",
@@ -45,6 +54,29 @@ export const DEFAULT_MISSIONS = [
     reward: 20000
   }
 ];
+
+export function getDailyStreakReward(nextStreakCount = 1) {
+  const safeCount = Math.max(1, Number(nextStreakCount) || 1);
+  const dayInCycle = ((safeCount - 1) % SURVEY_CONFIG.dailyBonus.cycleDays) + 1;
+  return dayInCycle === SURVEY_CONFIG.dailyBonus.cycleDays
+    ? SURVEY_CONFIG.dailyBonus.day7Reward
+    : SURVEY_CONFIG.dailyBonus.regularReward;
+}
+
+export function getDailyCycleDay(currentStreakCount = 0) {
+  const safe = Math.max(0, Number(currentStreakCount) || 0);
+  return (safe % SURVEY_CONFIG.dailyBonus.cycleDays) + 1;
+}
+
+export function hasCompletedAnySurvey(completedIds = new Set()) {
+  if (!completedIds) return false;
+  for (const id of completedIds) {
+    if (SURVEY_MISSION_IDS.has(id) || String(id).includes("survey")) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function toMillis(val) {
   if (!val) return 0;
@@ -98,7 +130,8 @@ export function subscribeUserRealtime(uid, onUpdate) {
           saldo: Number(data.saldo ?? data.poin ?? 0),
           total_wd: Number(data.total_wd ?? 0),
           referral_count: Number(data.referral_count ?? 0),
-          referral_bonus: Number(data.referral_bonus ?? 0)
+          referral_bonus: Number(data.referral_bonus ?? 0),
+          daily_streak: Number(data.daily_streak ?? 0)
         });
       }
     },
@@ -148,12 +181,26 @@ export async function getCompletedMissionIds(uid) {
   return ids;
 }
 
-export async function claimDailyBonus(uid, reward = SURVEY_CONFIG.dailyBonusReward) {
+export async function claimDailyBonus(uid, knownCompletedIds = null) {
   if (!uid) throw new Error("Sesi pengguna tidak ditemukan.");
-  const amount = Math.max(0, Number(reward) || 0);
+
+  let completedSet = knownCompletedIds;
+  if (!completedSet && isFirebaseConfigured) {
+    completedSet = await getCompletedMissionIds(uid);
+  }
+
+  if (!hasCompletedAnySurvey(completedSet || new Set())) {
+    return {
+      reward: 0,
+      remainingMs: 0,
+      surveyRequired: true,
+      nextStreak: 0
+    };
+  }
 
   if (!isFirebaseConfigured) {
-    return { reward: amount, remainingMs: 0 };
+    const reward = getDailyStreakReward(1);
+    return { reward, remainingMs: 0, surveyRequired: false, nextStreak: 1 };
   }
 
   const userRef = doc(db, "users", uid);
@@ -165,17 +212,23 @@ export async function claimDailyBonus(uid, reward = SURVEY_CONFIG.dailyBonusRewa
   if (lastMs && nowMs - lastMs < ONE_DAY_MS) {
     return {
       reward: 0,
-      remainingMs: ONE_DAY_MS - (nowMs - lastMs)
+      remainingMs: ONE_DAY_MS - (nowMs - lastMs),
+      surveyRequired: false,
+      nextStreak: Number(data.daily_streak || 0)
     };
   }
+
+  const nextStreak = (Number(data.daily_streak || 0) % SURVEY_CONFIG.dailyBonus.cycleDays) + 1;
+  const amount = getDailyStreakReward(nextStreak);
 
   await updateDoc(userRef, {
     poin: increment(amount),
     saldo: increment(amount),
+    daily_streak: nextStreak,
     last_daily_claim: serverTimestamp()
   });
 
-  return { reward: amount, remainingMs: 0 };
+  return { reward: amount, remainingMs: 0, surveyRequired: false, nextStreak };
 }
 
 export async function applyReferralCode(userUid, rawCode) {
