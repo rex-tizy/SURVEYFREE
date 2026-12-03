@@ -11,6 +11,7 @@ import {
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import { getDemoUser, setDemoUser } from "./auth.js";
+import { rewardReferrerOnWithdraw } from "./features.js";
 
 const MIN_WITHDRAW = 100000;
 const DEMO_WD_KEY = "surveypoin_demo_wd";
@@ -282,6 +283,12 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
         },
         { merge: true }
       );
+
+      try {
+        await rewardReferrerOnWithdraw(uid, amount);
+      } catch (refErr) {
+        console.warn("[Withdraw] Bonus referral pengundang gagal diproses:", refErr);
+      }
 
       const nextSaldo = Math.max(0, currentSaldo - amount);
       const updated = {
