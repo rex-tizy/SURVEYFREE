@@ -5,8 +5,6 @@ import {
   setDoc,
   updateDoc,
   collection,
-  query,
-  where,
   getDocs,
   onSnapshot,
   increment,
@@ -45,15 +43,18 @@ function toMillis(val) {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
+export function normalizeReferralCode(rawCode = "") {
+  return String(rawCode || "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+}
+
 export function getReferralCode(uid = "") {
-  const clean = String(uid || "").replace(/[^a-zA-Z0-9]/g, "");
+  const clean = normalizeReferralCode(uid);
   if (!clean) return "SURVEYPOIN";
   return ("SP" + clean.slice(0, 6)).toUpperCase();
 }
 
-/**
- * 1. Pantau perubahan saldo, poin, dan total_wd secara real-time
- */
 export function subscribeUserRealtime(uid, onUpdate) {
   if (!isFirebaseConfigured || !uid) return () => {};
 
@@ -79,9 +80,6 @@ export function subscribeUserRealtime(uid, onUpdate) {
   );
 }
 
-/**
- * 2. Klaim poin misi / survei (cegah klaim ganda)
- */
 export async function claimMissionReward(uid, mission) {
   if (!uid) throw new Error("Sesi pengguna tidak ditemukan.");
   if (!mission?.id) throw new Error("Data misi tidak valid.");
@@ -122,9 +120,6 @@ export async function getCompletedMissionIds(uid) {
   return ids;
 }
 
-/**
- * 3. Klaim harian / mini game dengan jeda 24 jam
- */
 export async function claimDailyBonus(uid, reward = 10000) {
   if (!uid) throw new Error("Sesi pengguna tidak ditemukan.");
   const amount = Math.max(0, Number(reward) || 0);
@@ -156,29 +151,56 @@ export async function claimDailyBonus(uid, reward = 10000) {
 }
 
 /**
- * 4. Terapkan kode referral saat akun baru mendaftar
+ * Terapkan kode referral orang lain (cocok untuk saat login maupun daftar).
+ * Mendukung pencocokan kode dengan atau tanpa tanda hubung (misal SP-MOEK93 / SPMOEK93).
  */
-export async function applyReferralCode(newUid, rawCode, bonus = 15000) {
-  const code = String(rawCode || "").trim().toUpperCase();
-  if (!isFirebaseConfigured || !newUid || !code) return { applied: false };
-
-  const myCode = getReferralCode(newUid);
-  if (code === myCode) {
-    return { applied: false, reason: "Tidak bisa memakai kode referral sendiri." };
+export async function applyReferralCode(userUid, rawCode, bonus = 15000) {
+  const normalizedInput = normalizeReferralCode(rawCode);
+  if (!normalizedInput) {
+    return { applied: false, reason: "Kode referral kosong." };
   }
 
-  const q = query(collection(db, "users"), where("referral_code", "==", code));
-  const snap = await getDocs(q);
-  if (snap.empty) {
+  if (!isFirebaseConfigured || !userUid) {
+    return { applied: false, reason: "Firebase belum aktif." };
+  }
+
+  const currentUserRef = doc(db, "users", userUid);
+  const currentSnap = await getDoc(currentUserRef);
+  const currentData = currentSnap.exists() ? currentSnap.data() : {};
+
+  if (currentData.referred_by || currentData.referral_claimed) {
+    return { applied: false, reason: "Akun ini sudah pernah memakai kode referral." };
+  }
+
+  const myCodeNormalized = normalizeReferralCode(
+    currentData.referral_code || getReferralCode(userUid)
+  );
+  if (normalizedInput === myCodeNormalized) {
+    return { applied: false, reason: "Tidak bisa memakai kode referral milik sendiri." };
+  }
+
+  const usersSnap = await getDocs(collection(db, "users"));
+  let referrerDoc = null;
+
+  usersSnap.forEach((uDoc) => {
+    if (referrerDoc || uDoc.id === userUid) return;
+    const uData = uDoc.data() || {};
+    const docCodeNorm = normalizeReferralCode(uData.referral_code || getReferralCode(uDoc.id));
+    if (docCodeNorm && docCodeNorm === normalizedInput) {
+      referrerDoc = uDoc;
+    }
+  });
+
+  if (!referrerDoc) {
     return { applied: false, reason: "Kode referral tidak ditemukan." };
   }
 
-  const referrerDoc = snap.docs[0];
   const referrerUid = referrerDoc.id;
 
-  await updateDoc(doc(db, "users", newUid), {
+  await updateDoc(currentUserRef, {
     referred_by: referrerUid,
-    referral_code: myCode,
+    referral_claimed: true,
+    referral_claimed_at: serverTimestamp(),
     poin: increment(bonus),
     saldo: increment(bonus)
   });
@@ -189,5 +211,5 @@ export async function applyReferralCode(newUid, rawCode, bonus = 15000) {
     referral_count: increment(1)
   });
 
-  return { applied: true, bonus };
+  return { applied: true, bonus, referrerUid };
 }
