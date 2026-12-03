@@ -24,6 +24,7 @@ let unsubscribeUser = null;
 let unsubscribeHistory = null;
 let withdrawController = null;
 let completedMissionIds = new Set();
+let localPointHistory = [];
 
 function showDashAlert(message, type = "info") {
   const box = document.getElementById("dashAlert");
@@ -111,6 +112,12 @@ function renderPointHistory(items = []) {
       </div>
     `;
   }).join("");
+}
+
+function pushLocalHistoryFallback(historyItem) {
+  if (!historyItem) return;
+  localPointHistory = [historyItem, ...localPointHistory];
+  renderPointHistory(localPointHistory);
 }
 
 function applyLocalRewardIfOffline(amount) {
@@ -266,14 +273,25 @@ document.getElementById("profileSurveyForm")?.addEventListener("submit", async (
       return;
     }
 
+    if (!isFirebaseConfigured || res.historyError) {
+      pushLocalHistoryFallback(res.historyItem);
+    }
+    if (res.historyError) {
+      showDashAlert(
+        `Hadiah ${formatRupiah(res.reward)} masuk, tapi riwayat gagal tersimpan ke Firestore: ${res.historyError?.code || res.historyError?.message}`,
+        "error"
+      );
+    } else {
+      showDashAlert(
+        `Survei profil tersimpan! Hadiah ${formatRupiah(res.reward)} masuk dan bonus harian terbuka.`,
+        "success"
+      );
+    }
+
     applyLocalRewardIfOffline(res.reward);
     renderMissionsList();
     syncDailyBonusUI();
     toggleProfileSurveyCard(false);
-    showDashAlert(
-      `Survei profil tersimpan! Hadiah ${formatRupiah(res.reward)} masuk dan bonus harian terbuka.`,
-      "success"
-    );
   } catch (err) {
     showDashAlert(`Gagal menyimpan survei profil: ${err?.code || err?.message}`, "error");
   } finally {
@@ -424,6 +442,9 @@ function renderMissionsList() {
           return;
         }
 
+        if (!isFirebaseConfigured || res.historyError) {
+          pushLocalHistoryFallback(res.historyItem);
+        }
         completedMissionIds.add(mission.id);
         applyLocalRewardIfOffline(res.reward);
         renderMissionsList();
@@ -564,10 +585,21 @@ document.getElementById("btnStartSurvey")?.addEventListener("click", async () =>
       return;
     }
 
+    if (!isFirebaseConfigured || res.historyError) {
+      pushLocalHistoryFallback(res.historyItem);
+    }
+    if (res.historyError) {
+      showDashAlert(
+        `Survei selesai (${formatRupiah(res.reward)}), tapi riwayat gagal tersimpan: ${res.historyError?.code || res.historyError?.message}`,
+        "error"
+      );
+    } else {
+      showDashAlert(`Survei selesai! Kamu mendapat ${formatRupiah(res.reward)} dan bonus harian terbuka.`, "success");
+    }
+
     applyLocalRewardIfOffline(res.reward);
     syncSurveyButtonState();
     syncDailyBonusUI();
-    showDashAlert(`Survei selesai! Kamu mendapat ${formatRupiah(res.reward)} dan bonus harian terbuka.`, "success");
   } catch (err) {
     syncSurveyButtonState();
     showDashAlert(`Gagal menyelesaikan survei: ${err?.code || err?.message}`, "error");
@@ -599,6 +631,10 @@ document.getElementById("btnClaimDaily")?.addEventListener("click", async () => 
       return;
     }
 
+    if (!isFirebaseConfigured || res.historyError) {
+      pushLocalHistoryFallback(res.historyItem);
+    }
+
     if (!isFirebaseConfigured) {
       const safeAmount = Math.max(0, Number(res.reward) || 0);
       const nextSaldo = Number(currentUser?.saldo ?? currentUser?.poin ?? 0) + safeAmount;
@@ -611,7 +647,14 @@ document.getElementById("btnClaimDaily")?.addEventListener("click", async () => 
       syncDailyBonusUI();
     }
 
-    showDashAlert(`Bonus harian ${formatRupiah(res.reward)} berhasil diklaim!`, "success");
+    if (res.historyError) {
+      showDashAlert(
+        `Bonus harian ${formatRupiah(res.reward)} masuk, tapi riwayat gagal tersimpan: ${res.historyError?.code || res.historyError?.message}`,
+        "error"
+      );
+    } else {
+      showDashAlert(`Bonus harian ${formatRupiah(res.reward)} berhasil diklaim!`, "success");
+    }
   } catch (err) {
     syncDailyBonusUI();
     showDashAlert(`Gagal klaim bonus harian: ${err?.code || err?.message}`, "error");
@@ -650,9 +693,19 @@ watchSession((userData) => {
       withdrawController?.syncUser(liveData);
     });
 
-    unsubscribeHistory = subscribePointHistory(normalized.uid, (rows) => {
-      renderPointHistory(rows);
-    });
+    unsubscribeHistory = subscribePointHistory(
+      normalized.uid,
+      (rows) => {
+        localPointHistory = rows;
+        renderPointHistory(rows);
+      },
+      (histErr) => {
+        showDashAlert(
+          `Gagal memuat riwayat poin: ${histErr?.code || histErr?.message}. Cek Firestore Rules untuk point_history.`,
+          "error"
+        );
+      }
+    );
   }
 
   withdrawController = initWithdrawSection(
