@@ -1,9 +1,12 @@
 import { watchSession, logoutUser } from "./auth.js";
 import { initWithdrawSection, renderWithdrawProgress, formatRupiah } from "./withdraw.js";
+import { getActiveSurveyProviders, buildProviderLaunchUrl } from "./surveyProviders.js";
 import { isFirebaseConfigured } from "./firebaseConfig.js";
+import { APP_CONFIG } from "./config.js";
 import {
   SURVEY_CONFIG,
   DEFAULT_MISSIONS,
+  escapeHtml,
   getDailyStreakReward,
   getDailyCycleDay,
   hasCompletedAnySurvey,
@@ -17,7 +20,7 @@ import {
   getCompletedMissionIds
 } from "./features.js";
 
-const TARGET_WD = 100000;
+const TARGET_WD = APP_CONFIG.targetWithdraw;
 
 let currentUser = null;
 let unsubscribeUser = null;
@@ -98,12 +101,14 @@ function renderPointHistory(items = []) {
     const badgeClass = isPlus
       ? "text-emerald-700 bg-emerald-50 border-emerald-200"
       : "text-rose-700 bg-rose-50 border-rose-200";
+    const safeTitle = escapeHtml(item.title || "Aktivitas Poin");
+    const safeNote = item.note ? escapeHtml(item.note) : "";
 
     return `
       <div class="p-3 rounded-2xl bg-skypale/60 border border-skysoft/70 flex items-center justify-between gap-2.5">
         <div class="min-w-0">
-          <div class="text-xs font-bold text-slate-900 truncate">${item.title || "Aktivitas Poin"}</div>
-          ${item.note ? `<div class="text-[11px] text-slate-500 truncate mt-0.5">${item.note}</div>` : ""}
+          <div class="text-xs font-bold text-slate-900 truncate">${safeTitle}</div>
+          ${safeNote ? `<div class="text-[11px] text-slate-500 truncate mt-0.5">${safeNote}</div>` : ""}
           <div class="text-[10px] text-slate-400 mt-0.5">${formatHistoryTime(item.created_at)}</div>
         </div>
         <span class="px-2.5 py-1 rounded-xl text-xs font-extrabold border shrink-0 ${badgeClass}">
@@ -267,6 +272,7 @@ document.getElementById("profileSurveyForm")?.addEventListener("submit", async (
     if (res.alreadyClaimed) {
       applyLocalRewardIfOffline(0);
       renderMissionsList();
+      renderProviderHub();
       syncDailyBonusUI();
       toggleProfileSurveyCard(false);
       showDashAlert("Data survei profil berhasil diperbarui di database.", "success");
@@ -290,6 +296,7 @@ document.getElementById("profileSurveyForm")?.addEventListener("submit", async (
 
     applyLocalRewardIfOffline(res.reward);
     renderMissionsList();
+    renderProviderHub();
     syncDailyBonusUI();
     toggleProfileSurveyCard(false);
   } catch (err) {
@@ -374,6 +381,90 @@ function syncSurveyButtonState() {
     : "Mulai Survei";
 }
 
+function renderProviderHub() {
+  const listEl = document.getElementById("providerHubList");
+  if (!listEl) return;
+
+  const activeProviders = getActiveSurveyProviders();
+  if (!activeProviders.length) {
+    listEl.innerHTML = `<p class="text-xs text-slate-500">Belum ada penyedia survei aktif.</p>`;
+    return;
+  }
+
+  listEl.innerHTML = activeProviders
+    .map((prov) => {
+      const safeId = escapeHtml(prov.id);
+      const safeName = escapeHtml(prov.name);
+      const safeCat = escapeHtml(prov.category || "Survei");
+      const safeTime = escapeHtml(prov.estTime || "");
+      const safeReward = escapeHtml(prov.rewardLabel || "");
+      const safeDesc = escapeHtml(prov.description || "");
+
+      let isDone = false;
+      let ctaText = "Mulai";
+      if (prov.mode === "internal_featured") {
+        isDone = completedMissionIds.has(SURVEY_CONFIG.featuredSurvey.id);
+        ctaText = isDone ? "Sudah Diklaim" : "Klaim Survei";
+      } else if (prov.mode === "internal_profile") {
+        isDone = completedMissionIds.has("mission-profile");
+        ctaText = isDone ? "Edit Profil" : "Isi Profil";
+      } else {
+        ctaText = "Buka Penyedia";
+      }
+
+      return `
+        <div class="p-3.5 rounded-2xl bg-skypale/70 border border-skysoft/80 flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-xs font-bold text-slate-900">${safeName}</span>
+              <span class="px-2 py-0.5 rounded-full bg-skysoft/70 text-[10px] font-bold text-slate-800">${safeCat}</span>
+            </div>
+            <p class="text-[11px] text-slate-600 mt-0.5">${safeDesc}</p>
+            <div class="text-[10px] text-slate-500 mt-1">${safeTime}${safeTime && safeReward ? " • " : ""}${safeReward}</div>
+          </div>
+          <button
+            type="button"
+            data-provider-id="${safeId}"
+            ${isDone && prov.mode === "internal_featured" ? "disabled" : ""}
+            class="provider-launch-btn px-3 py-2 rounded-xl text-[11px] font-bold border shrink-0 transition ${
+              isDone && prov.mode === "internal_featured"
+                ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                : "bg-skysoft hover:bg-[#99CCE0] text-slate-900 border-skydeep/20"
+            }"
+          >
+            ${ctaText}
+          </button>
+        </div>
+      `;
+    })
+    .join("");
+
+  listEl.querySelectorAll(".provider-launch-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const prov = activeProviders.find((p) => p.id === btn.dataset.providerId);
+      if (!prov) return;
+
+      if (prov.mode === "internal_featured") {
+        document.getElementById("btnStartSurvey")?.click();
+        return;
+      }
+
+      if (prov.mode === "internal_profile") {
+        window.switchDashboardTab?.("game");
+        toggleProfileSurveyCard(true);
+        return;
+      }
+
+      const launchUrl = buildProviderLaunchUrl(prov, currentUser);
+      if (!launchUrl) {
+        showDashAlert(`URL penyedia ${prov.name} belum dikonfigurasi di js/config.js.`, "info");
+        return;
+      }
+      window.open(launchUrl, "_blank", "noopener,noreferrer");
+    });
+  });
+}
+
 function renderMissionsList() {
   const container = document.getElementById("missionsList");
   if (!container) return;
@@ -386,12 +477,16 @@ function renderMissionsList() {
   container.innerHTML = DEFAULT_MISSIONS.map((mission) => {
     const isDone = completedMissionIds.has(mission.id);
     const isProfileMission = mission.id === "mission-profile";
+    const safeId = escapeHtml(mission.id);
+    const safeTitle = escapeHtml(mission.title);
+    const safeDesc = escapeHtml(mission.desc);
+
     return `
       <div class="p-4 rounded-2xl bg-skypale/70 border border-skysoft/80 space-y-2.5">
         <div class="flex items-start justify-between gap-2">
           <div>
-            <div class="text-sm font-bold text-slate-900">${mission.title}</div>
-            <p class="text-xs text-slate-600 mt-0.5">${mission.desc}</p>
+            <div class="text-sm font-bold text-slate-900">${safeTitle}</div>
+            <p class="text-xs text-slate-600 mt-0.5">${safeDesc}</p>
           </div>
           <span class="px-2.5 py-1 rounded-full bg-skysoft text-slate-900 text-xs font-bold whitespace-nowrap">
             +${formatRupiah(mission.reward)}
@@ -399,7 +494,7 @@ function renderMissionsList() {
         </div>
         <button
           type="button"
-          data-mission-id="${mission.id}"
+          data-mission-id="${safeId}"
           ${isDone && !isProfileMission ? "disabled" : ""}
           class="claim-mission-btn w-full py-2.5 rounded-xl text-xs font-bold border transition ${
             isDone
@@ -437,6 +532,7 @@ function renderMissionsList() {
         if (res.alreadyClaimed) {
           completedMissionIds.add(mission.id);
           renderMissionsList();
+          renderProviderHub();
           syncDailyBonusUI();
           showDashAlert("Misi ini sudah pernah diklaim sebelumnya.", "info");
           return;
@@ -448,6 +544,7 @@ function renderMissionsList() {
         completedMissionIds.add(mission.id);
         applyLocalRewardIfOffline(res.reward);
         renderMissionsList();
+        renderProviderHub();
         syncDailyBonusUI();
         showDashAlert(`Misi selesai! Bonus ${formatRupiah(res.reward)} masuk ke saldo.`, "success");
       } catch (err) {
@@ -468,6 +565,7 @@ async function refreshMissionsState(uid) {
   }
   syncSurveyButtonState();
   renderMissionsList();
+  renderProviderHub();
   syncDailyBonusUI();
 }
 
@@ -515,6 +613,7 @@ function updateUserUI(userData) {
 }
 
 renderRewardLabels();
+renderProviderHub();
 
 document.getElementById("btnLogout")?.addEventListener("click", () => {
   if (typeof unsubscribeUser === "function") {
@@ -580,6 +679,7 @@ document.getElementById("btnStartSurvey")?.addEventListener("click", async () =>
     completedMissionIds.add(SURVEY_CONFIG.featuredSurvey.id);
     if (res.alreadyClaimed) {
       syncSurveyButtonState();
+      renderProviderHub();
       syncDailyBonusUI();
       showDashAlert("Survei unggulan ini sudah kamu klaim sebelumnya.", "info");
       return;
@@ -599,6 +699,7 @@ document.getElementById("btnStartSurvey")?.addEventListener("click", async () =>
 
     applyLocalRewardIfOffline(res.reward);
     syncSurveyButtonState();
+    renderProviderHub();
     syncDailyBonusUI();
   } catch (err) {
     syncSurveyButtonState();
@@ -667,9 +768,17 @@ document.getElementById("btnExploreGame")?.addEventListener("click", async () =>
   showDashAlert("Daftar misi diperbarui.", "info");
 });
 
+document.getElementById("btnOpenPolicyModal")?.addEventListener("click", () => {
+  document.getElementById("policyModal")?.classList.remove("hidden");
+});
+
+document.getElementById("btnClosePolicyModal")?.addEventListener("click", () => {
+  document.getElementById("policyModal")?.classList.add("hidden");
+});
+
 watchSession((userData) => {
   if (!isFirebaseConfigured) {
-    showDashAlert("Tampilan & alur berjalan di mode awal Vercel. Hubungkan Firebase di js/firebaseConfig.js untuk menyimpan data asli.", "info");
+    showDashAlert("Tampilan & alur berjalan di mode awal. Hubungkan Firebase di js/firebaseConfig.js untuk menyimpan data asli.", "info");
   }
 
   const normalized = {
