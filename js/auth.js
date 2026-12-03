@@ -182,9 +182,9 @@ export function subscribeAuthState(callback) {
     }
     try {
       const profile = await ensureUserProfileDoc(user);
-      callback(user, profile);
-    } catch {
-      callback(user, null);
+      callback(user, profile, null);
+    } catch (err) {
+      callback(user, null, err);
     }
   });
 }
