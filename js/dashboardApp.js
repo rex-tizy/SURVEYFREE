@@ -60,6 +60,16 @@ function formatRemainingTime(ms = 0) {
   return `${mins} menit`;
 }
 
+function applyLocalRewardIfOffline(amount) {
+  if (isFirebaseConfigured) return;
+  const safeAmount = Math.max(0, Number(amount) || 0);
+  const nextSaldo = Number(currentUser?.saldo ?? currentUser?.poin ?? 0) + safeAmount;
+  const nextPoin = Number(currentUser?.poin ?? nextSaldo) + safeAmount;
+  updateUserUI({ saldo: nextSaldo, poin: nextPoin });
+  renderWithdrawProgress(nextSaldo);
+  withdrawController?.syncUser({ saldo: nextSaldo, poin: nextPoin });
+}
+
 function syncDailyBonusUI() {
   const btn = document.getElementById("btnClaimDaily");
   const badge = document.getElementById("dailyBonusBadge");
@@ -186,11 +196,7 @@ function renderMissionsList() {
         }
 
         completedMissionIds.add(mission.id);
-        const nextSaldo = Number(currentUser.saldo ?? currentUser.poin ?? 0) + res.reward;
-        const nextPoin = Number(currentUser.poin ?? nextSaldo) + res.reward;
-        updateUserUI({ saldo: nextSaldo, poin: nextPoin });
-        renderWithdrawProgress(nextSaldo);
-        withdrawController?.syncUser({ saldo: nextSaldo, poin: nextPoin });
+        applyLocalRewardIfOffline(res.reward);
         renderMissionsList();
         syncDailyBonusUI();
         showDashAlert(`Misi selesai! Bonus ${formatRupiah(res.reward)} masuk ke saldo.`, "success");
@@ -325,11 +331,7 @@ document.getElementById("btnStartSurvey")?.addEventListener("click", async () =>
       return;
     }
 
-    const nextSaldo = Number(currentUser.saldo ?? currentUser.poin ?? 0) + res.reward;
-    const nextPoin = Number(currentUser.poin ?? nextSaldo) + res.reward;
-    updateUserUI({ saldo: nextSaldo, poin: nextPoin });
-    renderWithdrawProgress(nextSaldo);
-    withdrawController?.syncUser({ saldo: nextSaldo, poin: nextPoin });
+    applyLocalRewardIfOffline(res.reward);
     syncSurveyButtonState();
     syncDailyBonusUI();
     showDashAlert(`Survei selesai! Kamu mendapat ${formatRupiah(res.reward)} dan bonus harian terbuka.`, "success");
@@ -364,15 +366,18 @@ document.getElementById("btnClaimDaily")?.addEventListener("click", async () => 
       return;
     }
 
-    const nextSaldo = Number(currentUser.saldo ?? currentUser.poin ?? 0) + res.reward;
-    const nextPoin = Number(currentUser.poin ?? nextSaldo) + res.reward;
-    updateUserUI({
-      saldo: nextSaldo,
-      poin: nextPoin,
-      daily_streak: res.nextStreak
-    });
-    renderWithdrawProgress(nextSaldo);
-    withdrawController?.syncUser({ saldo: nextSaldo, poin: nextPoin });
+    if (!isFirebaseConfigured) {
+      const safeAmount = Math.max(0, Number(res.reward) || 0);
+      const nextSaldo = Number(currentUser?.saldo ?? currentUser?.poin ?? 0) + safeAmount;
+      const nextPoin = Number(currentUser?.poin ?? nextSaldo) + safeAmount;
+      updateUserUI({ saldo: nextSaldo, poin: nextPoin, daily_streak: res.nextStreak });
+      renderWithdrawProgress(nextSaldo);
+      withdrawController?.syncUser({ saldo: nextSaldo, poin: nextPoin });
+    } else if (res.nextStreak) {
+      currentUser = { ...(currentUser || {}), daily_streak: res.nextStreak };
+      syncDailyBonusUI();
+    }
+
     showDashAlert(`Bonus harian ${formatRupiah(res.reward)} berhasil diklaim!`, "success");
   } catch (err) {
     syncDailyBonusUI();
