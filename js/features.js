@@ -17,6 +17,14 @@ import { APP_CONFIG } from "./config.js";
 
 const PROFILE_SURVEY_REWARD = Number(APP_CONFIG.profileSurveyReward || 20000);
 
+function toTimestampMs(val) {
+  if (!val) return 0;
+  if (typeof val.toMillis === "function") return val.toMillis();
+  if (typeof val.seconds === "number") return val.seconds * 1000;
+  const parsed = Date.parse(String(val));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 export async function submitProfileSurvey(uid, profileData = {}) {
   const cleanUid = String(uid || "").trim();
   if (!cleanUid) {
@@ -213,16 +221,15 @@ export async function fetchReferralStats(uid) {
     const refUsersQuery = query(collection(db, "users"), where("referredBy", "==", cleanUid));
     const refUsersSnap = await getDocs(refUsersQuery);
 
-    const refTxQuery = query(
-      collection(db, "transactions"),
-      where("uid", "==", cleanUid),
-      where("type", "==", "referral_commission")
-    );
+    const refTxQuery = query(collection(db, "transactions"), where("uid", "==", cleanUid));
     const refTxSnap = await getDocs(refTxQuery);
 
     let bonusTotal = 0;
     refTxSnap.forEach((d) => {
-      bonusTotal += Number(d.data()?.amount || 0);
+      const data = d.data() || {};
+      if (data.type === "referral_commission") {
+        bonusTotal += Number(data.amount || 0);
+      }
     });
 
     return {
@@ -241,20 +248,19 @@ export function subscribeUserTransactions(uid, onData, onError) {
     return () => {};
   }
 
-  const q = query(
-    collection(db, "transactions"),
-    where("uid", "==", cleanUid),
-    orderBy("createdAt", "desc"),
-    limit(25)
-  );
+  // Tanpa orderBy di Firestore agar tidak butuh composite index manual
+  const q = query(collection(db, "transactions"), where("uid", "==", cleanUid));
 
   return onSnapshot(
     q,
     (snapshot) => {
-      const items = snapshot.docs.map((docSnap) => ({
-        id: docSnap.id,
-        ...docSnap.data()
-      }));
+      const items = snapshot.docs
+        .map((docSnap) => ({
+          id: docSnap.id,
+          ...docSnap.data()
+        }))
+        .sort((a, b) => toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt))
+        .slice(0, 25);
       if (typeof onData === "function") onData(items);
     },
     (err) => {
@@ -272,20 +278,19 @@ export function subscribeUserWithdrawals(uid, onData, onError) {
     return () => {};
   }
 
-  const q = query(
-    collection(db, "withdrawals"),
-    where("uid", "==", cleanUid),
-    orderBy("createdAt", "desc"),
-    limit(15)
-  );
+  // Tanpa orderBy di Firestore agar tidak butuh composite index manual
+  const q = query(collection(db, "withdrawals"), where("uid", "==", cleanUid));
 
   return onSnapshot(
     q,
     (snapshot) => {
-      const items = snapshot.docs.map((docSnap) => ({
-        id: docSnap.id,
-        ...docSnap.data()
-      }));
+      const items = snapshot.docs
+        .map((docSnap) => ({
+          id: docSnap.id,
+          ...docSnap.data()
+        }))
+        .sort((a, b) => toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt))
+        .slice(0, 15);
       if (typeof onData === "function") onData(items);
     },
     (err) => {
