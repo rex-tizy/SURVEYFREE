@@ -44,7 +44,6 @@ export function computeWeeklyMilestone(completedMissionIds = new Set(), user = {
   const refCount = Number(user?.referral_count ?? user?.teman_bergabung ?? 0);
   const streak = Number(user?.daily_streak || 0);
 
-  // Target mingguan terukur: 2 survei/misi + 1 streak/referral
   const score = Math.min(3, completedCount + Math.min(1, refCount + (streak > 0 ? 1 : 0)));
   const pct = Math.min(100, Math.round((score / 3) * 100));
 
@@ -65,30 +64,44 @@ export function computeWeeklyMilestone(completedMissionIds = new Set(), user = {
   };
 }
 
-export function buildCommunityHighlightRows(currentUser = {}, formatRupiahFn = (v) => `Rp${v}`) {
+export function buildCommunityHighlightRows(
+  currentUser = {},
+  formatRupiahFn = (v) => `Rp${v}`,
+  referralMembers = []
+) {
+  const hasUid = Boolean(currentUser?.uid || currentUser?.email || currentUser?.nama);
+  if (!hasUid) return [];
+
   const mySaldo = Number(currentUser?.saldo ?? currentUser?.poin ?? 0);
-  const rawName = String(currentUser?.nama || "Kamu").trim() || "Kamu";
-  const firstWord = rawName.split(/\s+/)[0].slice(0, 12);
+  const rawName = String(currentUser?.nama || currentUser?.email || "Kamu").trim() || "Kamu";
+  const firstWord = rawName.split(/\s+/)[0].slice(0, 14);
 
-  const peers = [
-    { label: "Rina S.", badge: "Aktif Mingguan", points: Math.max(45000, Math.round(mySaldo * 0.85)) },
-    { label: "Dimas A.", badge: "Konsisten Survei", points: Math.max(65000, Math.round(mySaldo * 1.15)) },
-    { label: "Nadia K.", badge: "Top Referral", points: Math.max(85000, Math.round(mySaldo * 1.35)) }
-  ];
-
-  const combined = [
+  const rows = [
     {
       label: `${firstWord} (Kamu)`,
       badge: "Akunmu",
       points: mySaldo,
       isSelf: true
-    },
-    ...peers.map((p) => ({ ...p, isSelf: false }))
+    }
   ];
 
-  combined.sort((a, b) => b.points - a.points);
+  if (Array.isArray(referralMembers) && referralMembers.length > 0) {
+    referralMembers.forEach((member) => {
+      const mName = String(member?.nama || member?.name || member?.label || "Anggota Referral").trim();
+      const mPoints = Number(member?.saldo ?? member?.poin ?? member?.points ?? 0);
+      const mBadge = String(member?.badge || "Referral Kamu").trim();
+      rows.push({
+        label: mName,
+        badge: mBadge,
+        points: mPoints,
+        isSelf: false
+      });
+    });
+  }
 
-  return combined.map((row, idx) => ({
+  rows.sort((a, b) => b.points - a.points);
+
+  return rows.map((row, idx) => ({
     rank: idx + 1,
     label: escapeHtml(row.label),
     badge: escapeHtml(row.badge),
@@ -102,7 +115,7 @@ export function renderCommunityLeaderboard(rows = []) {
   if (!el) return;
 
   if (!rows.length) {
-    el.innerHTML = `<p class="text-xs text-slate-500">Belum ada data komunitas.</p>`;
+    el.innerHTML = `<p class="text-xs text-slate-500">Belum ada aktivitas komunitas. Bagikan kode referralmu agar daftar ini terisi.</p>`;
     return;
   }
 
