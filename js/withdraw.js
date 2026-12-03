@@ -1,18 +1,18 @@
 import { db, isFirebaseConfigured } from "./firebaseConfig.js";
-import { recordPointHistory } from "./features.js";
+import { APP_CONFIG } from "./config.js";
+import { recordPointHistory, escapeHtml } from "./features.js";
 import {
   collection,
   doc,
   addDoc,
-  updateDoc,
   query,
   where,
   onSnapshot,
-  serverTimestamp,
-  increment
+  runTransaction,
+  serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 
-export const MIN_WITHDRAW = 100000;
+export const MIN_WITHDRAW = APP_CONFIG.minWithdraw;
 
 export function formatRupiah(amount = 0) {
   const safe = Math.max(0, Number(amount) || 0);
@@ -64,7 +64,7 @@ export function renderWithdrawProgress(saldo = 0) {
     remText.textContent =
       remaining > 0
         ? `Tambah ${formatRupiah(remaining)} lagi untuk bisa menarik saldo`
-        : "Saldo sudah memenuhi syarat minimum penarikan (Rp100.000)";
+        : `Saldo sudah memenuhi syarat minimum penarikan (${formatRupiah(MIN_WITHDRAW)})`;
   }
   if (bar) {
     bar.style.width = `${pct}%`;
@@ -87,13 +87,16 @@ export function renderWithdrawHistory(items = []) {
     .map((item) => {
       const noteText = item.catatan ?? item.admin_note ?? "";
       const noteHtml = noteText
-        ? `<p class="text-[11px] text-slate-600 mt-1">Catatan: ${noteText}</p>`
+        ? `<p class="text-[11px] text-slate-600 mt-1">Catatan: ${escapeHtml(noteText)}</p>`
         : "";
+      const methodLabel = escapeHtml(item.method || item.metode || "DANA");
+      const targetLabel = escapeHtml(item.target || item.tujuan || "-");
+
       return `
         <div class="p-3.5 rounded-2xl bg-skypale/70 border border-skysoft/80 flex items-start justify-between gap-3">
           <div>
-            <div class="text-sm font-bold text-slate-900">${formatRupiah(item.nominal)} • ${item.method || item.metode || "DANA"}</div>
-            <div class="text-xs text-slate-600 mt-0.5">Tujuan: ${item.target || item.tujuan || "-"}</div>
+            <div class="text-sm font-bold text-slate-900">${formatRupiah(item.nominal)} • ${methodLabel}</div>
+            <div class="text-xs text-slate-600 mt-0.5">Tujuan: ${targetLabel}</div>
             <div class="text-[11px] text-slate-400 mt-0.5">${formatDateId(item.created_at)}</div>
             ${noteHtml}
           </div>
@@ -225,7 +228,29 @@ export function initWithdrawSection(initialUser, onUserUpdated, onNotify) {
           return;
         }
 
-        const wdDocRef = await addDoc(collection(db, "withdrawals"), {
+        const userRef = doc(db, "users", activeUser.uid);
+
+        await runTransaction(db, async (tx) => {
+          const uSnap = await tx.get(userRef);
+          const uData = uSnap.exists() ? uSnap.data() : {};
+          const freshSaldo = Number(uData.saldo ?? uData.poin ?? 0);
+          const freshPoin = Number(uData.poin ?? freshSaldo);
+
+          if (freshSaldo < nominal) {
+            throw new Error("Saldo tidak mencukupi saat diproses.");
+          }
+
+          tx.set(
+            userRef,
+            {
+              saldo: freshSaldo - nominal,
+              poin: Math.max(0, freshPoin - nominal)
+            },
+            { merge: true }
+          );
+        });
+
+        await addDoc(collection(db, "withdrawals"), {
           uid: activeUser.uid,
           email: activeUser.email || "",
           nama: activeUser.nama || "",
@@ -237,12 +262,6 @@ export function initWithdrawSection(initialUser, onUserUpdated, onNotify) {
           status: "pending",
           referral_rewarded: false,
           created_at: serverTimestamp()
-        });
-
-        await updateDoc(doc(db, "users", activeUser.uid), {
-          saldo: increment(-nominal),
-          poin: increment(-nominal),
-          last_wd_id: wdDocRef.id
         });
 
         await recordPointHistory(activeUser.uid, {
