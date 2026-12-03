@@ -12,6 +12,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const REFERRAL_WITHDRAW_RATE = 0.1; // 10% dari penarikan untuk pengundang
 
 export const DEFAULT_MISSIONS = [
   {
@@ -84,7 +85,9 @@ export function subscribeUserRealtime(uid, onUpdate) {
           ...data,
           poin: Number(data.poin ?? data.saldo ?? 0),
           saldo: Number(data.saldo ?? data.poin ?? 0),
-          total_wd: Number(data.total_wd ?? 0)
+          total_wd: Number(data.total_wd ?? 0),
+          referral_count: Number(data.referral_count ?? 0),
+          referral_bonus: Number(data.referral_bonus ?? 0)
         });
       }
     },
@@ -164,7 +167,11 @@ export async function claimDailyBonus(uid, reward = 10000) {
   return { reward: amount, remainingMs: 0 };
 }
 
-export async function applyReferralCode(userUid, rawCode, bonus = 15000) {
+/**
+ * Hubungkan akun ke kode referral teman.
+ * Bonus tidak diberikan di awal, melainkan 10% dari setiap penarikan akun yang memakai kode.
+ */
+export async function applyReferralCode(userUid, rawCode) {
   const normalizedInput = normalizeReferralCode(rawCode);
   if (!normalizedInput) {
     return { applied: false, reason: "Kode referral kosong." };
@@ -209,18 +216,50 @@ export async function applyReferralCode(userUid, rawCode, bonus = 15000) {
   await updateDoc(currentUserRef, {
     referred_by: referrerUid,
     referral_claimed: true,
-    referral_claimed_at: serverTimestamp(),
-    poin: increment(bonus),
-    saldo: increment(bonus)
+    referral_claimed_at: serverTimestamp()
   });
 
   await updateDoc(doc(db, "users", referrerUid), {
-    poin: increment(bonus),
-    saldo: increment(bonus),
     referral_count: increment(1),
-    referral_bonus: increment(bonus),
     referral_code: referrerData.referral_code || getReferralCode(referrerUid)
   });
 
-  return { applied: true, bonus, referrerUid };
+  return { applied: true, bonus: 0, referrerUid };
+}
+
+/**
+ * Kirim bonus 10% dari nominal penarikan ke akun pengundang (referrer) jika ada.
+ */
+export async function rewardReferrerOnWithdraw(withdrawerUid, withdrawAmount) {
+  const amount = Math.max(0, Number(withdrawAmount) || 0);
+  if (!isFirebaseConfigured || !withdrawerUid || amount <= 0) {
+    return { bonus: 0, referrerUid: null };
+  }
+
+  const userSnap = await getDoc(doc(db, "users", withdrawerUid));
+  if (!userSnap.exists()) {
+    return { bonus: 0, referrerUid: null };
+  }
+
+  const referrerUid = String(userSnap.data()?.referred_by || "").trim();
+  if (!referrerUid || referrerUid === withdrawerUid) {
+    return { bonus: 0, referrerUid: null };
+  }
+
+  const bonus = Math.floor(amount * REFERRAL_WITHDRAW_RATE);
+  if (bonus <= 0) {
+    return { bonus: 0, referrerUid };
+  }
+
+  await setDoc(
+    doc(db, "users", referrerUid),
+    {
+      poin: increment(bonus),
+      saldo: increment(bonus),
+      referral_bonus: increment(bonus)
+    },
+    { merge: true }
+  );
+
+  return { bonus, referrerUid };
 }
