@@ -70,7 +70,7 @@ const registerForm = document.getElementById("registerForm");
 if (registerForm) {
   if (!isFirebaseConfigured) {
     showAuthAlert(
-      "Mode awal Vercel aktif (Firebase belum dikonfigurasi). Kamu bisa tes masuk atau daftar dulu.",
+      "Mode awal aktif (Firebase belum dikonfigurasi). Kamu bisa tes masuk atau daftar dulu.",
       "info"
     );
   }
