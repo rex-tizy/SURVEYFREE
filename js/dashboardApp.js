@@ -37,6 +37,7 @@ let withdrawController = null;
 let completedMissionIds = new Set();
 let localPointHistory = [];
 let liveReferralMembers = [];
+let sessionResolved = false;
 
 function showDashAlert(message, type = "info") {
   const box = document.getElementById("dashAlert");
@@ -804,7 +805,27 @@ document.getElementById("btnExploreGame")?.addEventListener("click", async () =>
   showDashAlert("Daftar misi diperbarui.", "info");
 });
 
+const sessionGuardTimer = setTimeout(() => {
+  if (sessionResolved) return;
+  const greet = document.getElementById("userGreeting");
+  if (greet && greet.textContent.includes("Memuat akun")) {
+    greet.textContent = "Sesi tidak terdeteksi";
+  }
+  showDashAlert(
+    "Sesi akun belum terbaca dalam 4 detik. Mengalihkan ke halaman masuk...",
+    "info"
+  );
+  setTimeout(() => {
+    if (!sessionResolved) {
+      window.location.href = "./index.html";
+    }
+  }, 1500);
+}, 4000);
+
 watchSession((userData) => {
+  sessionResolved = true;
+  clearTimeout(sessionGuardTimer);
+
   if (!isFirebaseConfigured) {
     showDashAlert("Tampilan & alur berjalan di mode awal. Hubungkan Firebase di js/firebaseConfig.js untuk menyimpan data asli.", "info");
   }
