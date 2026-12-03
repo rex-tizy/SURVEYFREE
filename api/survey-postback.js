@@ -27,7 +27,9 @@ function readPostbackPayload(req) {
   return {
     secret: String(b.secret || q.secret || req.headers["x-postback-secret"] || "").trim(),
     uid: String(b.uid || b.user_id || q.uid || q.user_id || "").trim(),
-    txId: String(b.tx_id || b.transaction_id || b.conversion_id || q.tx_id || q.transaction_id || q.conversion_id || "").trim(),
+    txId: String(
+      b.tx_id || b.transaction_id || b.conversion_id || q.tx_id || q.transaction_id || q.conversion_id || ""
+    ).trim(),
     provider: String(b.provider || q.provider || "Mitra Survei").trim(),
     reward: Number(b.reward ?? b.amount ?? b.payout ?? q.reward ?? q.amount ?? q.payout ?? 0),
     title: String(b.title || b.survey_name || q.title || q.survey_name || "").trim()
@@ -64,6 +66,7 @@ export default async function handler(req, res) {
   const cleanTxId = payload.txId.replace(/[^a-zA-Z0-9_-]/g, "_");
   const txDocRef = doc(db, "offerwall_transactions", cleanTxId);
   const userDocRef = doc(db, "users", payload.uid);
+  const completedSurveyRef = doc(db, "users", payload.uid, "completed_missions", `survey-ext-${cleanTxId}`);
   const historyRef = collection(db, "users", payload.uid, "point_history");
 
   try {
@@ -85,6 +88,8 @@ export default async function handler(req, res) {
       const userData = userSnap.data() || {};
       const curSaldo = Number(userData.saldo ?? userData.poin ?? 0);
       const curPoin = Number(userData.poin ?? curSaldo);
+      const missionsList = Array.isArray(userData.completed_missions) ? userData.completed_missions : [];
+      const missionKey = `survey-ext-${cleanTxId}`;
 
       finalSaldo = curSaldo + payload.reward;
 
@@ -98,10 +103,26 @@ export default async function handler(req, res) {
       });
 
       tx.set(
+        completedSurveyRef,
+        {
+          mission_id: missionKey,
+          title: payload.title || `Survei ${payload.provider}`,
+          reward: payload.reward,
+          source: "postback",
+          claimed_at: serverTimestamp()
+        },
+        { merge: true }
+      );
+
+      tx.set(
         userDocRef,
         {
           saldo: finalSaldo,
-          poin: curPoin + payload.reward
+          poin: curPoin + payload.reward,
+          external_survey_completed: true,
+          completed_missions: missionsList.includes(missionKey)
+            ? missionsList
+            : [...missionsList, missionKey]
         },
         { merge: true }
       );
