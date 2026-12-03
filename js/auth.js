@@ -13,12 +13,13 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { auth, db } from "./firebaseConfig.js";
 
 function generateReferralCode(uid = "") {
-  const cleanSeed = String(uid || "").replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 5);
+  const cleanSeed = String(uid || "").replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 4);
   const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
   return `SP-${cleanSeed || "USER"}${rand}`;
 }
@@ -65,17 +66,28 @@ export async function ensureUserProfileDoc(user, options = {}) {
 
   try {
     const snap = await getDoc(userRef);
-    if (snap.exists()) {
-      return { id: snap.id, ...fallback, ...snap.data() };
-    }
-
     const referrerUid = options.referralCode
       ? await findReferrerUidByCode(options.referralCode)
       : "";
 
+    if (snap.exists()) {
+      const existing = snap.data() || {};
+      const merged = { id: snap.id, ...fallback, ...existing };
+
+      if (referrerUid && referrerUid !== user.uid && !existing.referredBy) {
+        await updateDoc(userRef, {
+          referredBy: referrerUid,
+          updatedAt: serverTimestamp()
+        }).catch(() => {});
+        merged.referredBy = referrerUid;
+      }
+
+      return merged;
+    }
+
     const newProfile = {
       ...fallback,
-      referredBy: referrerUid || "",
+      referredBy: referrerUid && referrerUid !== user.uid ? referrerUid : "",
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     };
@@ -83,7 +95,7 @@ export async function ensureUserProfileDoc(user, options = {}) {
     await setDoc(userRef, newProfile, { merge: true });
     return { id: user.uid, ...newProfile };
   } catch (err) {
-    console.warn("ensureUserProfileDoc fallback:", err?.message || err);
+    console.warn("ensureUserProfileDoc warning:", err?.message || err);
     return { id: user.uid, ...fallback };
   }
 }
@@ -96,7 +108,7 @@ export async function registerUser({ email, password, displayName = "", referral
   if (!cleanEmail || cleanPassword.length < 6) {
     return {
       ok: false,
-      message: "Email wajib diisi dan kata sandi minimal 6 karakter."
+      message: "Email wajib diisi dan password minimal 6 karakter."
     };
   }
 
@@ -115,30 +127,30 @@ export async function registerUser({ email, password, displayName = "", referral
       ok: true,
       user: cred.user,
       profile,
-      message: "Pendaftaran akun berhasil."
+      message: "Akun berhasil dibuat."
     };
   } catch (err) {
     return {
       ok: false,
-      message: err?.message || "Gagal mendaftarkan akun."
+      message: err?.message || "Gagal membuat akun baru."
     };
   }
 }
 
-export async function loginUser({ email, password }) {
+export async function loginUser({ email, password, referralCode = "" }) {
   const cleanEmail = String(email || "").trim();
   const cleanPassword = String(password || "");
 
   if (!cleanEmail || !cleanPassword) {
     return {
       ok: false,
-      message: "Email dan kata sandi wajib diisi."
+      message: "Email dan password wajib diisi."
     };
   }
 
   try {
     const cred = await signInWithEmailAndPassword(auth, cleanEmail, cleanPassword);
-    const profile = await ensureUserProfileDoc(cred.user);
+    const profile = await ensureUserProfileDoc(cred.user, { referralCode });
 
     return {
       ok: true,
@@ -149,7 +161,7 @@ export async function loginUser({ email, password }) {
   } catch (err) {
     return {
       ok: false,
-      message: err?.message || "Gagal masuk ke akun."
+      message: err?.message || "Email atau password salah."
     };
   }
 }
@@ -184,4 +196,96 @@ export function subscribeAuthState(callback) {
       callback(user, synced);
     }
   });
+}
+
+function initAuthPage() {
+  if (typeof document === "undefined") return;
+
+  const loginForm = document.getElementById("loginForm");
+  const registerForm = document.getElementById("registerForm");
+  const alertBox = document.getElementById("alertBox");
+
+  if (!loginForm && !registerForm) return;
+
+  const showAlert = (msg, isError = false) => {
+    if (!alertBox) return;
+    alertBox.textContent = msg;
+    alertBox.className = isError
+      ? "mb-4 p-3 rounded-xl text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200"
+      : "mb-4 p-3 rounded-xl text-xs font-medium bg-skysoft/50 text-slate-900 border border-skysoft";
+    alertBox.classList.remove("hidden");
+  };
+
+  let isSubmitting = false;
+
+  onAuthStateChanged(auth, async (user) => {
+    if (user && !isSubmitting) {
+      await ensureUserProfileDoc(user);
+      redirectToDashboard("./dashboard.html");
+    }
+  });
+
+  if (loginForm) {
+    loginForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      isSubmitting = true;
+
+      const email = document.getElementById("loginEmail")?.value || "";
+      const password = document.getElementById("loginPassword")?.value || "";
+      const referralCode = document.getElementById("loginReferral")?.value || "";
+      const btn = loginForm.querySelector("button[type='submit']");
+
+      if (btn) btn.disabled = true;
+      showAlert("Sedang masuk ke akun...", false);
+
+      const res = await loginUser({ email, password, referralCode });
+      if (res.ok) {
+        showAlert("Login berhasil, membuka dashboard...", false);
+        redirectToDashboard("./dashboard.html");
+        return;
+      }
+
+      isSubmitting = false;
+      if (btn) btn.disabled = false;
+      showAlert(res.message || "Gagal login.", true);
+    });
+  }
+
+  if (registerForm) {
+    registerForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      isSubmitting = true;
+
+      const displayName = document.getElementById("regName")?.value || "";
+      const email = document.getElementById("regEmail")?.value || "";
+      const password = document.getElementById("regPassword")?.value || "";
+      const referralCode =
+        document.getElementById("regReferral")?.value ||
+        document.getElementById("loginReferral")?.value ||
+        "";
+      const btn = registerForm.querySelector("button[type='submit']");
+
+      if (btn) btn.disabled = true;
+      showAlert("Sedang membuat akun baru...", false);
+
+      const res = await registerUser({ email, password, displayName, referralCode });
+      if (res.ok) {
+        showAlert("Akun berhasil dibuat, membuka dashboard...", false);
+        redirectToDashboard("./dashboard.html");
+        return;
+      }
+
+      isSubmitting = false;
+      if (btn) btn.disabled = false;
+      showAlert(res.message || "Gagal membuat akun.", true);
+    });
+  }
+}
+
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initAuthPage);
+  } else {
+    initAuthPage();
+  }
 }
