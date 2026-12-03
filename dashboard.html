@@ -121,6 +121,23 @@
           Lihat Daftar Misi
         </button>
       </div>
+
+      <!-- Kartu Riwayat Poin & Saldo -->
+      <div class="rounded-3xl bg-white border border-skysoft/80 p-5 shadow-sm space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900">Riwayat Poin</h2>
+            <p class="text-[11px] text-slate-500">Catatan masuk & keluar poin/saldo akunmu</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full bg-skypale text-slate-700 text-[11px] font-semibold border border-skysoft/70">
+            Transparan
+          </span>
+        </div>
+
+        <div id="pointHistoryList" class="space-y-2">
+          <p class="text-xs text-slate-500">Belum ada riwayat poin.</p>
+        </div>
+      </div>
     </section>
 
     <!-- TAB 2: REFERRAL -->
@@ -167,7 +184,7 @@
         <div>
           <h3 class="text-sm font-bold text-slate-900">Punya Kode Referral Teman?</h3>
           <p class="text-xs text-slate-500 mt-0.5">
-            Hubungkan kode temanmu. Temanmu akan mendapat 10% bonus saat kamu menarik dana.
+            Hubungkan kode temanmu. Temanmu akan mendapat 10% bonus saat kamu menarik dana dan disetujui admin.
           </p>
         </div>
         <div class="flex gap-2">
@@ -232,7 +249,6 @@
         </div>
 
         <form id="profileSurveyForm" class="space-y-3">
-          <!-- Tanggal & Tahun Lahir + Umur -->
           <div class="grid grid-cols-2 gap-2.5">
             <div>
               <label for="surveyBirthDate" class="block text-xs font-semibold text-slate-700 mb-1">
@@ -262,7 +278,6 @@
             </div>
           </div>
 
-          <!-- Jenis Kelamin -->
           <div>
             <label for="surveyGender" class="block text-xs font-semibold text-slate-700 mb-1">
               3. Jenis Kelamin
@@ -278,7 +293,6 @@
             </select>
           </div>
 
-          <!-- Lokasi Tinggal & Tipe Area -->
           <div class="grid grid-cols-2 gap-2.5">
             <div>
               <label for="surveyLocation" class="block text-xs font-semibold text-slate-700 mb-1">
@@ -310,7 +324,6 @@
             </div>
           </div>
 
-          <!-- Status Pernikahan -->
           <div>
             <label for="surveyMaritalStatus" class="block text-xs font-semibold text-slate-700 mb-1">
               6. Status Pernikahan
@@ -327,7 +340,6 @@
             </select>
           </div>
 
-          <!-- Status Anak -->
           <div>
             <label for="surveyChildrenStatus" class="block text-xs font-semibold text-slate-700 mb-1">
               7. Kepemilikan & Usia Anak
@@ -344,7 +356,6 @@
             </select>
           </div>
 
-          <!-- Pendidikan Terakhir -->
           <div>
             <label for="surveyEducation" class="block text-xs font-semibold text-slate-700 mb-1">
               8. Pendidikan Terakhir
@@ -363,7 +374,6 @@
             </select>
           </div>
 
-          <!-- Status Pekerjaan -->
           <div>
             <label for="surveyEmployment" class="block text-xs font-semibold text-slate-700 mb-1">
               9. Status Pekerjaan Saat Ini
@@ -384,7 +394,6 @@
             </select>
           </div>
 
-          <!-- Penghasilan Bulanan -->
           <div>
             <label for="surveyMonthlyIncome" class="block text-xs font-semibold text-slate-700 mb-1">
               10. Estimasi Penghasilan Rumah Tangga / Bulan
@@ -403,7 +412,6 @@
             </select>
           </div>
 
-          <!-- Pengambil Keputusan Belanja -->
           <div>
             <label for="surveyHouseholdDecision" class="block text-xs font-semibold text-slate-700 mb-1">
               11. Peran dalam Keputusan Belanja Rumah Tangga
@@ -441,7 +449,6 @@
 
     <!-- TAB 4: TARIK DANA (WITHDRAWAL) -->
     <section id="view-withdraw" class="space-y-4 hidden">
-      <!-- Progress Target WD -->
       <div class="rounded-3xl bg-white border border-skysoft p-5 shadow-sm">
         <p id="wdRemainingText" class="text-sm font-bold text-slate-900">
           Tambah Rp100.000 lagi untuk bisa menarik saldo
@@ -457,7 +464,6 @@
         </div>
       </div>
 
-      <!-- Pilihan Metode 2 Kolom -->
       <div class="rounded-3xl bg-white border border-skysoft p-5 shadow-sm">
         <h2 class="text-sm font-bold text-slate-900 mb-3">Pilih Metode Pencairan</h2>
         <div id="methodGrid" class="grid grid-cols-2 gap-2.5">
@@ -479,7 +485,6 @@
           </button>
         </div>
 
-        <!-- Form Pengajuan WD -->
         <form id="withdrawForm" class="mt-4 space-y-3">
           <div>
             <label for="wdAmount" class="block text-xs font-semibold text-slate-700 mb-1">
@@ -516,7 +521,6 @@
         </form>
       </div>
 
-      <!-- Riwayat Status WD -->
       <div class="rounded-3xl bg-white border border-skysoft p-5 shadow-sm">
         <h2 class="text-sm font-bold text-slate-900 mb-3">Riwayat Tarik Dana</h2>
         <div id="withdrawHistoryList" class="space-y-2.5">
