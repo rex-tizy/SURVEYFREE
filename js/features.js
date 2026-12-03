@@ -51,8 +51,22 @@ export function normalizeReferralCode(rawCode = "") {
 
 export function getReferralCode(uid = "") {
   const clean = normalizeReferralCode(uid);
-  if (!clean) return "SURVEYPOIN";
-  return ("SP" + clean.slice(0, 6)).toUpperCase();
+  if (!clean) return "SPMEMBER";
+  const tail = clean.slice(-6);
+  return ("SP" + tail).toUpperCase();
+}
+
+function getCandidateCodesForUser(uDocId, uData = {}) {
+  const codes = new Set();
+  if (uData.referral_code) {
+    codes.add(normalizeReferralCode(uData.referral_code));
+  }
+  const cleanUid = normalizeReferralCode(uDocId);
+  if (cleanUid) {
+    codes.add(normalizeReferralCode("SP" + cleanUid.slice(-6)));
+    codes.add(normalizeReferralCode("SP" + cleanUid.slice(0, 6)));
+  }
+  return codes;
 }
 
 export function subscribeUserRealtime(uid, onUpdate) {
@@ -150,10 +164,6 @@ export async function claimDailyBonus(uid, reward = 10000) {
   return { reward: amount, remainingMs: 0 };
 }
 
-/**
- * Terapkan kode referral orang lain (cocok untuk saat login maupun daftar).
- * Mendukung pencocokan kode dengan atau tanpa tanda hubung (misal SP-MOEK93 / SPMOEK93).
- */
 export async function applyReferralCode(userUid, rawCode, bonus = 15000) {
   const normalizedInput = normalizeReferralCode(rawCode);
   if (!normalizedInput) {
@@ -172,10 +182,8 @@ export async function applyReferralCode(userUid, rawCode, bonus = 15000) {
     return { applied: false, reason: "Akun ini sudah pernah memakai kode referral." };
   }
 
-  const myCodeNormalized = normalizeReferralCode(
-    currentData.referral_code || getReferralCode(userUid)
-  );
-  if (normalizedInput === myCodeNormalized) {
+  const myCodes = getCandidateCodesForUser(userUid, currentData);
+  if (myCodes.has(normalizedInput)) {
     return { applied: false, reason: "Tidak bisa memakai kode referral milik sendiri." };
   }
 
@@ -185,8 +193,8 @@ export async function applyReferralCode(userUid, rawCode, bonus = 15000) {
   usersSnap.forEach((uDoc) => {
     if (referrerDoc || uDoc.id === userUid) return;
     const uData = uDoc.data() || {};
-    const docCodeNorm = normalizeReferralCode(uData.referral_code || getReferralCode(uDoc.id));
-    if (docCodeNorm && docCodeNorm === normalizedInput) {
+    const candidateCodes = getCandidateCodesForUser(uDoc.id, uData);
+    if (candidateCodes.has(normalizedInput)) {
       referrerDoc = uDoc;
     }
   });
@@ -196,6 +204,7 @@ export async function applyReferralCode(userUid, rawCode, bonus = 15000) {
   }
 
   const referrerUid = referrerDoc.id;
+  const referrerData = referrerDoc.data() || {};
 
   await updateDoc(currentUserRef, {
     referred_by: referrerUid,
@@ -208,7 +217,9 @@ export async function applyReferralCode(userUid, rawCode, bonus = 15000) {
   await updateDoc(doc(db, "users", referrerUid), {
     poin: increment(bonus),
     saldo: increment(bonus),
-    referral_count: increment(1)
+    referral_count: increment(1),
+    referral_bonus: increment(bonus),
+    referral_code: referrerData.referral_code || getReferralCode(referrerUid)
   });
 
   return { applied: true, bonus, referrerUid };
