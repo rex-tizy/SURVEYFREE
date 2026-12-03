@@ -1,39 +1,175 @@
-import { initializeApp, getApps } from "firebase/app";
-import {
-  getFirestore,
-  doc,
-  runTransaction,
-  collection,
-  addDoc,
-  serverTimestamp
-} from "firebase/firestore";
+import crypto from "node:crypto";
 
-const firebaseConfig = {
-  apiKey: process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY,
-  authDomain: process.env.FIREBASE_AUTH_DOMAIN || process.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: process.env.FIREBASE_STORAGE_BUCKET || process.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID || process.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: process.env.FIREBASE_APP_ID || process.env.VITE_FIREBASE_APP_ID
-};
+const FIRESTORE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || "";
+const POSTBACK_SECRET = process.env.SURVEY_POSTBACK_SECRET || "";
+const REFERRAL_COMMISSION_RATE = 0.1;
 
-const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
-const db = getFirestore(app);
+function getAccessTokenFromServiceAccount() {
+  const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON || "";
+  if (!rawJson) return null;
 
-function readPostbackPayload(req) {
-  const q = req.query || {};
-  const b = req.body && typeof req.body === "object" ? req.body : {};
+  const parsed = JSON.parse(rawJson);
+  const clientEmail = parsed.client_email;
+  const privateKey = String(parsed.private_key || "").replace(/\\n/g, "\n");
 
-  return {
-    secret: String(b.secret || q.secret || req.headers["x-postback-secret"] || "").trim(),
-    uid: String(b.uid || b.user_id || q.uid || q.user_id || "").trim(),
-    txId: String(
-      b.tx_id || b.transaction_id || b.conversion_id || q.tx_id || q.transaction_id || q.conversion_id || ""
-    ).trim(),
-    provider: String(b.provider || q.provider || "Mitra Survei").trim(),
-    reward: Number(b.reward ?? b.amount ?? b.payout ?? q.reward ?? q.amount ?? q.payout ?? 0),
-    title: String(b.title || b.survey_name || q.title || q.survey_name || "").trim()
-  };
+  if (!clientEmail || !privateKey) {
+    throw new Error("FIREBASE_SERVICE_ACCOUNT_JSON tidak lengkap.");
+  }
+
+  return { clientEmail, privateKey };
+}
+
+function base64UrlEncode(input) {
+  return Buffer.from(input)
+    .toString("base64")
+    .replace(/=/g, "")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_");
+}
+
+async function getGoogleAccessToken() {
+  const { clientEmail, privateKey } = getAccessTokenFromServiceAccount();
+  const now = Math.floor(Date.now() / 1000);
+
+  const header = base64UrlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const payload = base64UrlEncode(
+    JSON.stringify({
+      iss: clientEmail,
+      scope: "https://www.googleapis.com/auth/datastore",
+      aud: "https://oauth2.googleapis.com/token",
+      iat: now,
+      exp: now + 3600
+    })
+  );
+
+  const unsignedToken = `${header}.${payload}`;
+  const signature = crypto.createSign("RSA-SHA256").update(unsignedToken).sign(privateKey);
+  const assertion = `${unsignedToken}.${base64UrlEncode(signature)}`;
+
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion
+    })
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gagal mengambil access token Google: ${errText}`);
+  }
+
+  const data = await res.json();
+  return data.access_token;
+}
+
+function parseFirestoreValue(val) {
+  if (!val || typeof val !== "object") return null;
+  if ("stringValue" in val) return val.stringValue;
+  if ("integerValue" in val) return Number(val.integerValue);
+  if ("doubleValue" in val) return Number(val.doubleValue);
+  if ("booleanValue" in val) return Boolean(val.booleanValue);
+  if ("nullValue" in val) return null;
+  return null;
+}
+
+function parseDocFields(docJson) {
+  const fields = docJson?.fields || {};
+  const result = {};
+  for (const [k, v] of Object.entries(fields)) {
+    result[k] = parseFirestoreValue(v);
+  }
+  return result;
+}
+
+function toFirestoreFields(obj) {
+  const fields = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === null || v === undefined) {
+      fields[k] = { nullValue: null };
+    } else if (typeof v === "boolean") {
+      fields[k] = { booleanValue: v };
+    } else if (typeof v === "number") {
+      if (Number.isInteger(v)) {
+        fields[k] = { integerValue: String(v) };
+      } else {
+        fields[k] = { doubleValue: v };
+      }
+    } else {
+      fields[k] = { stringValue: String(v) };
+    }
+  }
+  return fields;
+}
+
+function docUrl(collectionName, docId) {
+  return `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT_ID}/databases/(default)/documents/${collectionName}/${encodeURIComponent(docId)}`;
+}
+
+async function firestoreGet(token, collectionName, docId) {
+  const res = await fetch(docUrl(collectionName, docId), {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`Firestore GET ${collectionName}/${docId} gagal (${res.status}).`);
+  }
+  return await res.json();
+}
+
+async function firestorePatch(token, collectionName, docId, updates, fieldPaths = null) {
+  const params = new URLSearchParams();
+  const keys = fieldPaths || Object.keys(updates);
+  for (const key of keys) {
+    params.append("updateMask.fieldPaths", key);
+  }
+
+  const res = await fetch(`${docUrl(collectionName, docId)}?${params.toString()}`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ fields: toFirestoreFields(updates) })
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Firestore PATCH ${collectionName}/${docId} gagal (${res.status}): ${errText}`);
+  }
+  return await res.json();
+}
+
+async function firestoreCreateIfAbsent(token, collectionName, docId, data) {
+  const res = await fetch(
+    `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT_ID}/databases/(default)/documents/${collectionName}?documentId=${encodeURIComponent(docId)}`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ fields: toFirestoreFields(data) })
+    }
+  );
+
+  if (res.status === 409) {
+    return false;
+  }
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Firestore CREATE ${collectionName}/${docId} gagal (${res.status}): ${errText}`);
+  }
+  return true;
+}
+
+function extractPayload(req) {
+  if (req.method === "POST") {
+    const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
+    return { ...req.query, ...body };
+  }
+  return req.query || {};
 }
 
 export default async function handler(req, res) {
@@ -41,121 +177,127 @@ export default async function handler(req, res) {
     return res.status(405).json({ ok: false, error: "Method not allowed" });
   }
 
-  const expectedSecret = String(process.env.SURVEY_POSTBACK_SECRET || "").trim();
-  const payload = readPostbackPayload(req);
-
-  if (!expectedSecret) {
-    return res.status(500).json({
-      ok: false,
-      error: "SURVEY_POSTBACK_SECRET belum diatur di Environment Variables Vercel"
-    });
+  if (!FIRESTORE_PROJECT_ID) {
+    return res.status(500).json({ ok: false, error: "FIREBASE_PROJECT_ID belum diatur" });
   }
-
-  if (!payload.secret || payload.secret !== expectedSecret) {
-    return res.status(401).json({ ok: false, error: "Unauthorized postback secret" });
-  }
-
-  if (!payload.uid || !payload.txId) {
-    return res.status(400).json({ ok: false, error: "Parameter uid dan tx_id wajib ada" });
-  }
-
-  if (!Number.isFinite(payload.reward) || payload.reward <= 0 || payload.reward > 500000) {
-    return res.status(400).json({ ok: false, error: "Nominal reward tidak valid" });
-  }
-
-  const cleanTxId = payload.txId.replace(/[^a-zA-Z0-9_-]/g, "_");
-  const txDocRef = doc(db, "offerwall_transactions", cleanTxId);
-  const userDocRef = doc(db, "users", payload.uid);
-  const completedSurveyRef = doc(db, "users", payload.uid, "completed_missions", `survey-ext-${cleanTxId}`);
-  const historyRef = collection(db, "users", payload.uid, "point_history");
 
   try {
-    let alreadyProcessed = false;
-    let finalSaldo = 0;
+    const data = extractPayload(req);
+    const providedSecret = String(
+      data.secret || data.token || req.headers["x-postback-secret"] || ""
+    ).trim();
 
-    await runTransaction(db, async (tx) => {
-      const [txSnap, userSnap] = await Promise.all([tx.get(txDocRef), tx.get(userDocRef)]);
+    if (POSTBACK_SECRET && providedSecret !== POSTBACK_SECRET) {
+      return res.status(401).json({ ok: false, error: "Unauthorized postback secret" });
+    }
 
-      if (txSnap.exists()) {
-        alreadyProcessed = true;
-        return;
-      }
+    const uid = String(data.uid || data.user_id || data.subid || "").trim();
+    const txId = String(data.tx_id || data.trans_id || data.transaction_id || "").trim();
+    const rewardAmount = Math.floor(
+      Number(data.reward ?? data.amount ?? data.payout ?? data.points ?? 0)
+    );
+    const providerName = String(data.provider || data.offer_name || "Mitra Survei").trim();
 
-      if (!userSnap.exists()) {
-        throw new Error("User tidak ditemukan");
-      }
-
-      const userData = userSnap.data() || {};
-      const curSaldo = Number(userData.saldo ?? userData.poin ?? 0);
-      const curPoin = Number(userData.poin ?? curSaldo);
-      const missionsList = Array.isArray(userData.completed_missions) ? userData.completed_missions : [];
-      const missionKey = `survey-ext-${cleanTxId}`;
-
-      finalSaldo = curSaldo + payload.reward;
-
-      tx.set(txDocRef, {
-        tx_id: payload.txId,
-        uid: payload.uid,
-        provider: payload.provider,
-        reward: payload.reward,
-        status: "credited",
-        created_at: serverTimestamp()
-      });
-
-      tx.set(
-        completedSurveyRef,
-        {
-          mission_id: missionKey,
-          title: payload.title || `Survei ${payload.provider}`,
-          reward: payload.reward,
-          source: "postback",
-          claimed_at: serverTimestamp()
-        },
-        { merge: true }
-      );
-
-      tx.set(
-        userDocRef,
-        {
-          saldo: finalSaldo,
-          poin: curPoin + payload.reward,
-          external_survey_completed: true,
-          completed_missions: missionsList.includes(missionKey)
-            ? missionsList
-            : [...missionsList, missionKey]
-        },
-        { merge: true }
-      );
-    });
-
-    if (alreadyProcessed) {
-      return res.status(200).json({
-        ok: true,
-        duplicate: true,
-        message: "Transaksi sudah pernah diproses"
+    if (!uid || !txId || !Number.isFinite(rewardAmount) || rewardAmount <= 0) {
+      return res.status(400).json({
+        ok: false,
+        error: "Parameter uid, tx_id, dan reward (> 0) wajib diisi"
       });
     }
 
-    await addDoc(historyRef, {
-      title: payload.title || `Survei ${payload.provider}`,
-      amount: payload.reward,
-      type: "external_survey",
-      note: `TX: ${payload.txId} (${payload.provider})`,
-      created_at: serverTimestamp()
+    const token = await getGoogleAccessToken();
+
+    const postbackCreated = await firestoreCreateIfAbsent(token, "postbacks", txId, {
+      txId,
+      uid,
+      reward: rewardAmount,
+      provider: providerName,
+      status: "processed",
+      createdAt: new Date().toISOString()
     });
+
+    if (!postbackCreated) {
+      return res.status(200).json({
+        ok: true,
+        duplicate: true,
+        txId,
+        message: "Postback sudah pernah diproses sebelumnya"
+      });
+    }
+
+    const userDoc = await firestoreGet(token, "users", uid);
+    if (!userDoc) {
+      return res.status(404).json({ ok: false, error: "User tidak ditemukan" });
+    }
+
+    const userFields = parseDocFields(userDoc);
+    const currentPoints = Number(userFields.points || 0);
+    const currentBalance = Number(userFields.balance || 0);
+    const nextPoints = currentPoints + rewardAmount;
+    const nextBalance = currentBalance + rewardAmount;
+
+    await firestorePatch(token, "users", uid, {
+      points: nextPoints,
+      balance: nextBalance,
+      updatedAt: new Date().toISOString()
+    });
+
+    await firestoreCreateIfAbsent(token, "transactions", `pb_${txId}`, {
+      txId: `pb_${txId}`,
+      uid,
+      type: "external_survey_completed",
+      title: `Penyelesaian Survei (${providerName})`,
+      amount: rewardAmount,
+      pointsDelta: rewardAmount,
+      balanceDelta: rewardAmount,
+      provider: providerName,
+      createdAt: new Date().toISOString()
+    });
+
+    const referrerUid = String(userFields.referredBy || "").trim();
+    const commissionAmount = Math.floor(rewardAmount * REFERRAL_COMMISSION_RATE);
+
+    if (referrerUid && referrerUid !== uid && commissionAmount > 0) {
+      const refDoc = await firestoreGet(token, "users", referrerUid);
+      if (refDoc) {
+        const refFields = parseDocFields(refDoc);
+        const refPoints = Number(refFields.points || 0) + commissionAmount;
+        const refBalance = Number(refFields.balance || 0) + commissionAmount;
+
+        await firestorePatch(token, "users", referrerUid, {
+          points: refPoints,
+          balance: refBalance,
+          updatedAt: new Date().toISOString()
+        });
+
+        await firestoreCreateIfAbsent(token, "transactions", `ref_${txId}`, {
+          txId: `ref_${txId}`,
+          uid: referrerUid,
+          type: "referral_commission",
+          title: `Komisi Referral 10% dari ${userFields.displayName || uid}`,
+          amount: commissionAmount,
+          pointsDelta: commissionAmount,
+          balanceDelta: commissionAmount,
+          sourceTxId: txId,
+          createdAt: new Date().toISOString()
+        });
+      }
+    }
 
     return res.status(200).json({
       ok: true,
-      uid: payload.uid,
-      tx_id: payload.txId,
-      reward: payload.reward,
-      saldo: finalSaldo
+      duplicate: false,
+      txId,
+      uid,
+      reward: rewardAmount,
+      referralCommission: referrerUid && referrerUid !== uid ? commissionAmount : 0,
+      newBalance: nextBalance,
+      newPoints: nextPoints
     });
   } catch (err) {
-    console.error("[SurveyPostback] Error:", err);
     return res.status(500).json({
       ok: false,
-      error: err?.message || "Gagal memproses postback survei"
+      error: err?.message || "Internal server error"
     });
   }
 }
