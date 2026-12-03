@@ -80,8 +80,6 @@ if (registerForm) {
     const nama = document.getElementById("regName").value.trim();
     const email = document.getElementById("regEmail").value.trim();
     const password = document.getElementById("regPassword").value;
-    const refInput = document.getElementById("regReferral");
-    const refCode = refInput ? refInput.value.trim().toUpperCase() : "";
 
     if (!isFirebaseConfigured) {
       const demoUid = "demo-" + Date.now();
@@ -104,8 +102,6 @@ if (registerForm) {
       await updateProfile(cred.user, { displayName: nama });
       setDemoUser(null);
 
-      const myRefCode = getReferralCode(cred.user.uid);
-
       await setDoc(doc(db, "users", cred.user.uid), {
         uid: cred.user.uid,
         nama,
@@ -113,18 +109,10 @@ if (registerForm) {
         poin: 0,
         saldo: 0,
         total_wd: 0,
-        referral_code: myRefCode,
+        referral_code: getReferralCode(cred.user.uid),
         status_akun: "aktif",
         created_at: serverTimestamp()
       });
-
-      if (refCode) {
-        try {
-          await applyReferralCode(cred.user.uid, refCode);
-        } catch (refErr) {
-          console.error("Gagal menerapkan kode referral:", refErr);
-        }
-      }
 
       showAuthAlert("Akun berhasil dibuat! Mengalihkan...", "success");
       window.location.href = "./dashboard.html";
@@ -140,6 +128,8 @@ if (loginForm) {
     e.preventDefault();
     const email = document.getElementById("loginEmail").value.trim();
     const password = document.getElementById("loginPassword").value;
+    const refInput = document.getElementById("loginReferral");
+    const refCode = refInput ? refInput.value.trim() : "";
 
     if (!isFirebaseConfigured) {
       const fallbackName = email.split("@")[0] || "Member";
@@ -161,7 +151,8 @@ if (loginForm) {
       const cred = await signInWithEmailAndPassword(auth, email, password);
       setDemoUser(null);
 
-      const snap = await getDoc(doc(db, "users", cred.user.uid));
+      const userRef = doc(db, "users", cred.user.uid);
+      const snap = await getDoc(userRef);
       const data = snap.exists() ? snap.data() : null;
 
       if (data && data.status_akun === "banned") {
@@ -171,9 +162,20 @@ if (loginForm) {
       }
 
       if (data && !data.referral_code) {
-        await updateDoc(doc(db, "users", cred.user.uid), {
+        await updateDoc(userRef, {
           referral_code: getReferralCode(cred.user.uid)
         });
+      }
+
+      if (refCode) {
+        const refResult = await applyReferralCode(cred.user.uid, refCode);
+        if (!refResult.applied && refResult.reason) {
+          showAuthAlert(`Login berhasil, tetapi kode referral tidak dipakai: ${refResult.reason}`, "info");
+          setTimeout(() => {
+            window.location.href = "./dashboard.html";
+          }, 1200);
+          return;
+        }
       }
 
       window.location.href = "./dashboard.html";
