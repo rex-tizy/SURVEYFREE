@@ -1,0 +1,12 @@
+{
+  "appId": "com.surveypoin.app",
+  "appName": "SurveyPoin",
+  "webDir": "www",
+  "server": {
+    "url": "https://surveyfree.vercel.app",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

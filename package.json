@@ -1,0 +1,16 @@
+{
+  "name": "surveypoin",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "SurveyPoin web and Android wrapper application",
+  "private": true,
+  "scripts": {
+    "cap:add:android": "npx cap add android",
+    "cap:sync": "npx cap sync android",
+    "cap:open:android": "npx cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.0.0",
+    "@capacitor/core": "^6.0.0"
+  }
+}
