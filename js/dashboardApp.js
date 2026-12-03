@@ -146,6 +146,11 @@ function renderMissionsList() {
   const container = document.getElementById("missionsList");
   if (!container) return;
 
+  if (!DEFAULT_MISSIONS.length) {
+    container.innerHTML = `<p class="text-xs text-slate-500">Belum ada misi tersedia saat ini.</p>`;
+    return;
+  }
+
   container.innerHTML = DEFAULT_MISSIONS.map((mission) => {
     const isDone = completedMissionIds.has(mission.id);
     return `
