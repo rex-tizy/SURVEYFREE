@@ -16,8 +16,7 @@ const REFERRAL_WITHDRAW_RATE = 0.1; // 10% dari penarikan untuk pengundang
 
 const SURVEY_MISSION_IDS = new Set([
   "quick-survey-featured",
-  "mission-profile",
-  "mission-survey-1"
+  "mission-profile"
 ]);
 
 export const SURVEY_CONFIG = {
@@ -38,19 +37,7 @@ export const DEFAULT_MISSIONS = [
   {
     id: "mission-profile",
     title: "Lengkapi Survei Profil",
-    desc: "Isi data profil survei singkat untuk membuka lebih banyak misi.",
-    reward: 20000
-  },
-  {
-    id: "mission-survey-1",
-    title: "Survei Kebiasaan Belanja Harian",
-    desc: "Jawab survei singkat 2 menit seputar belanja kebutuhan harian.",
-    reward: 25000
-  },
-  {
-    id: "mission-game-1",
-    title: "Main Mini Game Skor Target",
-    desc: "Selesaikan putaran mini game harian untuk tambahan poin.",
+    desc: "Isi data profil survei singkat untuk membuka bonus harian dan menambah saldo.",
     reward: 20000
   }
 ];
