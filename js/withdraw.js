@@ -1,4 +1,5 @@
 import { db, isFirebaseConfigured } from "./firebaseConfig.js";
+import { recordPointHistory } from "./features.js";
 import {
   collection,
   doc,
@@ -84,14 +85,15 @@ export function renderWithdrawHistory(items = []) {
 
   listEl.innerHTML = items
     .map((item) => {
-      const noteHtml = item.admin_note
-        ? `<p class="text-[11px] text-slate-600 mt-1">Catatan: ${item.admin_note}</p>`
+      const noteText = item.catatan ?? item.admin_note ?? "";
+      const noteHtml = noteText
+        ? `<p class="text-[11px] text-slate-600 mt-1">Catatan: ${noteText}</p>`
         : "";
       return `
         <div class="p-3.5 rounded-2xl bg-skypale/70 border border-skysoft/80 flex items-start justify-between gap-3">
           <div>
-            <div class="text-sm font-bold text-slate-900">${formatRupiah(item.nominal)} • ${item.method || "DANA"}</div>
-            <div class="text-xs text-slate-600 mt-0.5">Tujuan: ${item.target || "-"}</div>
+            <div class="text-sm font-bold text-slate-900">${formatRupiah(item.nominal)} • ${item.method || item.metode || "DANA"}</div>
+            <div class="text-xs text-slate-600 mt-0.5">Tujuan: ${item.target || item.tujuan || "-"}</div>
             <div class="text-[11px] text-slate-400 mt-0.5">${formatDateId(item.created_at)}</div>
             ${noteHtml}
           </div>
@@ -229,7 +231,9 @@ export function initWithdrawSection(initialUser, onUserUpdated, onNotify) {
           nama: activeUser.nama || "",
           nominal,
           method: selectedMethod,
+          metode: selectedMethod,
           target,
+          tujuan: target,
           status: "pending",
           referral_rewarded: false,
           created_at: serverTimestamp()
@@ -239,6 +243,13 @@ export function initWithdrawSection(initialUser, onUserUpdated, onNotify) {
           saldo: increment(-nominal),
           poin: increment(-nominal),
           last_wd_id: wdDocRef.id
+        });
+
+        await recordPointHistory(activeUser.uid, {
+          type: "withdraw_request",
+          title: `Tarik Dana via ${selectedMethod}`,
+          note: `Tujuan: ${target} (Pending)`,
+          amount: -nominal
         });
 
         if (amountInput) amountInput.value = "";
