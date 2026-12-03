@@ -674,7 +674,129 @@
     document.getElementById("btnGoGame")?.addEventListener("click", () => {
       window.switchDashboardTab("game");
     });
+
+    document.getElementById("surveyBirthDate")?.addEventListener("change", (e) => {
+      const val = e.target.value;
+      const ageInput = document.getElementById("surveyAge");
+      if (!val || !ageInput) return;
+      const birth = new Date(val);
+      if (!Number.isNaN(birth.getTime())) {
+        const now = new Date();
+        let age = now.getFullYear() - birth.getFullYear();
+        const m = now.getMonth() - birth.getMonth();
+        if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) age--;
+        if (age > 0) ageInput.value = age;
+      }
+    });
   </script>
-  <script type="module" src="./js/dashboardApp.js"></script>
+
+  <script type="module">
+    import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+    import { doc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+    import { auth, db } from "./js/firebaseConfig.js";
+
+    function fmtRp(n) {
+      return `Rp${Number(n || 0).toLocaleString("id-ID")}`;
+    }
+
+    function paintAccountState(user, data = {}) {
+      if (!user) return;
+      const name =
+        data?.displayName ||
+        user?.displayName ||
+        (user?.email ? user.email.split("@")[0] : "Pengguna");
+
+      const greeting = document.getElementById("userGreeting");
+      if (greeting) greeting.textContent = `Halo, ${name}`;
+
+      const balance = Number(data?.balance || 0);
+      const points = Number(data?.points || 0);
+      const totalWithdrawn = Number(data?.totalWithdrawn || 0);
+      const pct = Math.min(100, Math.round((balance / 100000) * 100));
+      const rem = Math.max(0, 100000 - balance);
+
+      const saldoEl = document.getElementById("saldoText");
+      if (saldoEl) saldoEl.textContent = fmtRp(balance);
+
+      const gameSaldoEl = document.getElementById("gameSaldoText");
+      if (gameSaldoEl) gameSaldoEl.textContent = fmtRp(balance);
+
+      const poinSub = document.getElementById("poinSubText");
+      if (poinSub) {
+        poinSub.textContent = `Poin: ${points.toLocaleString("id-ID")} • Total WD: ${fmtRp(totalWithdrawn)}`;
+      }
+
+      const progLabel = document.getElementById("homeProgressLabel");
+      if (progLabel) progLabel.textContent = `${pct}% menuju penarikan`;
+
+      const progBar = document.getElementById("homeProgressBar");
+      if (progBar) progBar.style.width = `${pct}%`;
+
+      const wdBar = document.getElementById("wdProgressBar");
+      if (wdBar) wdBar.style.width = `${pct}%`;
+
+      const wdSaldoLbl = document.getElementById("wdCurrentSaldoLabel");
+      if (wdSaldoLbl) wdSaldoLbl.textContent = `Saldo: ${fmtRp(balance)}`;
+
+      const wdRemText = document.getElementById("wdRemainingText");
+      if (wdRemText) {
+        wdRemText.textContent =
+          rem === 0
+            ? "Saldo sudah mencapai batas minimum penarikan Rp100.000"
+            : `Tambah ${fmtRp(rem)} lagi untuk bisa menarik saldo`;
+      }
+
+      const refBox = document.getElementById("referralCodeBox");
+      if (refBox && data?.referralCode) {
+        refBox.textContent = data.referralCode;
+      }
+    }
+
+    let stopSnap = null;
+
+    onAuthStateChanged(auth, (user) => {
+      if (typeof stopSnap === "function") {
+        stopSnap();
+        stopSnap = null;
+      }
+
+      if (!user) {
+        window.location.replace("./index.html");
+        return;
+      }
+
+      paintAccountState(user);
+
+      const userRef = doc(db, "users", user.uid);
+      getDoc(userRef)
+        .then((snap) => {
+          if (snap.exists()) paintAccountState(user, snap.data());
+        })
+        .catch(() => {});
+
+      try {
+        stopSnap = onSnapshot(
+          userRef,
+          (snap) => {
+            if (snap.exists()) paintAccountState(user, snap.data());
+          },
+          () => {}
+        );
+      } catch {}
+    });
+
+    document.getElementById("btnLogout")?.addEventListener("click", async () => {
+      await signOut(auth).catch(() => {});
+      window.location.replace("./index.html");
+    });
+
+    import("./js/dashboardApp.js")
+      .then((mod) => {
+        if (typeof mod?.initDashboardApp === "function") {
+          mod.initDashboardApp();
+        }
+      })
+      .catch(() => {});
+  </script>
 </body>
 </html>
