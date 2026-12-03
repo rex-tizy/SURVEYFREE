@@ -67,6 +67,22 @@
         </div>
       </div>
 
+      <!-- Kartu Target Mingguan -->
+      <div class="rounded-3xl bg-white border border-skysoft/80 p-5 shadow-sm space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-bold uppercase tracking-wide text-slate-500">Target Aktivitas Mingguan</span>
+          <span id="weeklyMilestoneCount" class="px-2.5 py-1 rounded-full bg-skysoft text-slate-900 text-[11px] font-bold">
+            0/3 langkah
+          </span>
+        </div>
+        <div class="w-full h-2 rounded-full bg-skypale border border-skysoft/70 overflow-hidden">
+          <div id="weeklyMilestoneBar" class="h-full bg-skydeep rounded-full transition-all duration-300" style="width: 0%"></div>
+        </div>
+        <p id="weeklyMilestoneDesc" class="text-xs text-slate-600">
+          Ayo mulai 1 survei untuk menyalakan progres mingguanmu.
+        </p>
+      </div>
+
       <!-- Kartu Survei Unggulan -->
       <div class="rounded-3xl bg-white border border-skysoft/80 p-5 shadow-sm">
         <div class="flex items-center justify-between gap-2 mb-3">
@@ -138,6 +154,22 @@
         </button>
       </div>
 
+      <!-- Kartu Papan Komunitas -->
+      <div class="rounded-3xl bg-white border border-skysoft/80 p-5 shadow-sm space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900">Papan Aktivitas Komunitas</h2>
+            <p class="text-[11px] text-slate-500">Pantau posisi progresmu bersama anggota lain</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full bg-skypale text-slate-700 text-[11px] font-semibold border border-skysoft/70">
+            Aktif
+          </span>
+        </div>
+        <div id="communityBoardList" class="space-y-2">
+          <p class="text-xs text-slate-500">Memuat papan komunitas...</p>
+        </div>
+      </div>
+
       <!-- Kartu Riwayat Poin & Saldo -->
       <div class="rounded-3xl bg-white border border-skysoft/80 p-5 shadow-sm space-y-3">
         <div class="flex items-center justify-between gap-2">
@@ -191,7 +223,7 @@
           type="button"
           class="w-full mt-4 py-3 rounded-2xl bg-skysoft hover:bg-[#99CCE0] text-slate-900 font-bold text-sm border border-skydeep/20 transition"
         >
-          Salin Kode & Tautan
+          Bagikan / Salin Pesan Undangan
         </button>
       </div>
 
