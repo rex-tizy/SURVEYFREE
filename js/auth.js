@@ -59,7 +59,13 @@ export async function ensureUserProfileDoc(user, options = {}) {
   const snap = await getDoc(userRef);
 
   if (snap.exists()) {
-    return { id: snap.id, ...snap.data() };
+    const existing = snap.data() || {};
+    if (!existing.referralCode) {
+      const code = generateReferralCode(user.uid);
+      await setDoc(userRef, { referralCode: code, updatedAt: serverTimestamp() }, { merge: true });
+      return { id: snap.id, ...existing, referralCode: code };
+    }
+    return { id: snap.id, ...existing };
   }
 
   let referrerUid = options.referralCode
