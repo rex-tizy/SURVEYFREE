@@ -8,10 +8,12 @@ import {
   getDocs,
   doc,
   getDoc,
+  setDoc,
   updateDoc,
   increment,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+import { settleReferralBonusOnApprove } from "./features.js";
 
 const ADMIN_EMAILS = ["rnaklon@gmail.com"];
 
@@ -66,26 +68,67 @@ export async function updateWithdrawalStatus(wdId, nextStatus, catatan = "") {
     throw new Error("Data penarikan tidak ditemukan.");
   }
 
-  const wdData = wdSnap.data();
+  const wdData = wdSnap.data() || {};
   const prevStatus = String(wdData.status || "pending").toLowerCase();
   const amount = Math.max(0, Number(wdData.nominal ?? wdData.jumlah_poin ?? 0));
-  const uid = wdData.uid;
+  const uid = String(wdData.uid || "").trim();
+  const cleanNote = String(catatan || "").trim();
 
   // Refund saldo & poin otomatis jika status baru menjadi "rejected"
   if (nextStatus === "rejected" && prevStatus !== "rejected" && uid && amount > 0) {
     const userRef = doc(db, "users", uid);
-    await updateDoc(userRef, {
-      saldo: increment(amount),
-      poin: increment(amount),
-      total_wd: increment(-amount)
-    });
+    await setDoc(
+      userRef,
+      {
+        saldo: increment(amount),
+        poin: increment(amount)
+      },
+      { merge: true }
+    );
   }
 
-  await updateDoc(wdRef, {
+  // Catat total_wd & proses bonus referral 10% saat status menjadi "approved"
+  let referralBonus = 0;
+  let referralError = null;
+
+  if (nextStatus === "approved" && prevStatus !== "approved") {
+    if (uid && amount > 0) {
+      await setDoc(
+        doc(db, "users", uid),
+        { total_wd: increment(amount) },
+        { merge: true }
+      );
+    }
+
+    try {
+      const refRes = await settleReferralBonusOnApprove(uid, amount, wdId);
+      referralBonus = Number(refRes?.bonus || 0);
+    } catch (err) {
+      referralError = err;
+    }
+  }
+
+  const updatePayload = {
     status: nextStatus,
-    catatan: String(catatan || "").trim(),
+    catatan: cleanNote,
+    admin_note: cleanNote,
     updated_at: serverTimestamp()
-  });
+  };
+
+  if (nextStatus === "approved") {
+    updatePayload.approved_at = serverTimestamp();
+  } else if (nextStatus === "rejected") {
+    updatePayload.rejected_at = serverTimestamp();
+  }
+
+  await updateDoc(wdRef, updatePayload);
+
+  return {
+    status: nextStatus,
+    amount,
+    referralBonus,
+    referralError
+  };
 }
 
 async function renderWithdrawals() {
@@ -108,18 +151,26 @@ async function renderWithdrawals() {
     container.innerHTML = items
       .map((it) => {
         const nominal = Number(it.nominal ?? it.jumlah_poin ?? 0);
+        const metode = it.metode || it.method || "-";
+        const tujuan = it.tujuan || it.target || "-";
+        const catatanVal = it.catatan ?? it.admin_note ?? "";
         const st = String(it.status || "pending").toLowerCase();
         const isFinal = st === "approved" || st === "rejected";
+
+        const refLine = it.referral_rewarded
+          ? `<div class="text-[11px] font-semibold text-emerald-700 mt-0.5">Bonus Referral 10%: ${formatRupiah(it.referral_bonus_amount || 0)}</div>`
+          : "";
 
         return `
           <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3" data-wd-id="${it.id}">
             <div class="flex items-start justify-between gap-2">
               <div>
                 <div class="text-sm font-bold text-slate-900">${formatRupiah(nominal)}</div>
-                <div class="text-xs text-slate-600">${it.metode || "-"} • ${it.tujuan || "-"}</div>
+                <div class="text-xs text-slate-600">${metode} • ${tujuan}</div>
                 <div class="text-[11px] text-slate-500 mt-0.5">
                   User: ${it.nama || "-"} (${it.email || it.uid || "-"})
                 </div>
+                ${refLine}
               </div>
               <div>${statusBadge(st)}</div>
             </div>
@@ -128,7 +179,7 @@ async function renderWithdrawals() {
               <input
                 type="text"
                 id="note-${it.id}"
-                value="${String(it.catatan || "").replace(/"/g, "&quot;")}"
+                value="${String(catatanVal).replace(/"/g, "&quot;")}"
                 placeholder="Catatan (opsional, misal: Sudah ditransfer / No salah)"
                 class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-slate-500"
               />
@@ -142,7 +193,7 @@ async function renderWithdrawals() {
                 ${isFinal ? "disabled" : ""}
                 class="wd-action-btn flex-1 py-2 px-3 rounded-xl text-xs font-bold bg-emerald-600 text-white disabled:opacity-40"
               >
-                Approve
+                Approve (+10% Ref)
               </button>
               <button
                 type="button"
@@ -171,13 +222,24 @@ async function renderWithdrawals() {
         buttons.forEach((b) => (b.disabled = true));
 
         try {
-          await updateWithdrawalStatus(wdId, nextStatus, catatan);
-          setAlert(
-            nextStatus === "rejected"
-              ? "Penarikan ditolak dan saldo user otomatis dikembalikan."
-              : "Penarikan berhasil di-approve.",
-            "success"
-          );
+          const result = await updateWithdrawalStatus(wdId, nextStatus, catatan);
+
+          if (nextStatus === "rejected") {
+            setAlert("Penarikan ditolak dan saldo user otomatis dikembalikan.", "success");
+          } else if (result?.referralError) {
+            setAlert(
+              `Penarikan berhasil di-approve, namun bonus referral 10% gagal diproses: ${result.referralError?.code || result.referralError?.message}`,
+              "info"
+            );
+          } else if (result?.referralBonus > 0) {
+            setAlert(
+              `Penarikan berhasil di-approve! Bonus referral 10% (${formatRupiah(result.referralBonus)}) masuk ke pengundang.`,
+              "success"
+            );
+          } else {
+            setAlert("Penarikan berhasil di-approve.", "success");
+          }
+
           await renderWithdrawals();
         } catch (err) {
           setAlert(`Gagal memperbarui status: ${err?.code || err?.message}`, "error");
