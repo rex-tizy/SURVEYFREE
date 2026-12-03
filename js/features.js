@@ -1,19 +1,18 @@
 import { db, isFirebaseConfigured } from "./firebaseConfig.js";
+import { APP_CONFIG } from "./config.js";
 import {
   doc,
   getDoc,
   setDoc,
-  updateDoc,
   addDoc,
   collection,
   getDocs,
   onSnapshot,
-  increment,
+  runTransaction,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
-const REFERRAL_WITHDRAW_RATE = 0.1; // 10% dari penarikan untuk pengundang
 
 const SURVEY_MISSION_IDS = new Set([
   "quick-survey-featured",
@@ -42,6 +41,15 @@ export const DEFAULT_MISSIONS = [
     reward: 20000
   }
 ];
+
+export function escapeHtml(str = "") {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 export function getDailyStreakReward(nextStreakCount = 1) {
   const safeCount = Math.max(1, Number(nextStreakCount) || 1);
@@ -175,38 +183,53 @@ export async function claimMissionReward(uid, mission) {
   const reward = Math.max(0, Number(mission.reward) || 0);
   if (reward <= 0) throw new Error("Reward misi tidak valid.");
 
+  const historyItem = {
+    id: `local-${Date.now()}`,
+    type: "mission",
+    title: mission.title || mission.id,
+    note: "Hadiah misi masuk ke saldo & poin",
+    amount: reward,
+    created_at: Date.now()
+  };
+
   if (!isFirebaseConfigured) {
-    return {
-      reward,
-      alreadyClaimed: false,
-      historyItem: {
-        id: `local-${Date.now()}`,
-        type: "mission",
-        title: mission.title || mission.id,
-        note: "Hadiah misi masuk ke saldo & poin",
-        amount: reward,
-        created_at: Date.now()
-      }
-    };
+    return { reward, alreadyClaimed: false, historyItem };
   }
 
   const claimedRef = doc(db, "users", uid, "completed_missions", mission.id);
-  const claimedSnap = await getDoc(claimedRef);
-  if (claimedSnap.exists()) {
+  const userRef = doc(db, "users", uid);
+
+  const alreadyClaimed = await runTransaction(db, async (tx) => {
+    const claimedSnap = await tx.get(claimedRef);
+    if (claimedSnap.exists()) return true;
+
+    const userSnap = await tx.get(userRef);
+    const uData = userSnap.exists() ? userSnap.data() : {};
+    const curSaldo = Number(uData.saldo ?? uData.poin ?? 0);
+    const curPoin = Number(uData.poin ?? curSaldo);
+
+    tx.set(claimedRef, {
+      mission_id: mission.id,
+      title: mission.title || mission.id,
+      reward,
+      claimed_at: serverTimestamp()
+    });
+
+    tx.set(
+      userRef,
+      {
+        poin: curPoin + reward,
+        saldo: curSaldo + reward
+      },
+      { merge: true }
+    );
+
+    return false;
+  });
+
+  if (alreadyClaimed) {
     return { reward: 0, alreadyClaimed: true, historyItem: null };
   }
-
-  await setDoc(claimedRef, {
-    mission_id: mission.id,
-    title: mission.title || mission.id,
-    reward,
-    claimed_at: serverTimestamp()
-  });
-
-  await updateDoc(doc(db, "users", uid), {
-    poin: increment(reward),
-    saldo: increment(reward)
-  });
 
   const histRes = await recordPointHistory(uid, {
     type: "mission",
@@ -219,14 +242,7 @@ export async function claimMissionReward(uid, mission) {
     reward,
     alreadyClaimed: false,
     historyError: histRes?.error || null,
-    historyItem: {
-      id: `local-${Date.now()}`,
-      type: "mission",
-      title: mission.title || "Penyelesaian Survei/Misi",
-      note: "Hadiah misi masuk ke saldo & poin",
-      amount: reward,
-      created_at: Date.now()
-    }
+    historyItem
   };
 }
 
@@ -251,51 +267,65 @@ export async function saveProfileSurveyAndClaim(uid, profileSurvey, reward = 200
     updated_at: new Date().toISOString()
   };
 
+  const historyItem = {
+    id: `local-${Date.now()}`,
+    type: "profile_survey",
+    title: "Survei Profil Responden",
+    note: "Data profil demografi tersimpan & bonus harian terbuka",
+    amount: safeReward,
+    created_at: Date.now()
+  };
+
   if (!isFirebaseConfigured) {
-    return {
-      reward: safeReward,
-      alreadyClaimed: false,
-      profileSurvey: cleanPayload,
-      historyItem: {
-        id: `local-${Date.now()}`,
-        type: "profile_survey",
-        title: "Survei Profil Responden",
-        note: "Data profil demografi tersimpan & bonus harian terbuka",
-        amount: safeReward,
-        created_at: Date.now()
-      }
-    };
+    return { reward: safeReward, alreadyClaimed: false, profileSurvey: cleanPayload, historyItem };
   }
 
   const missionId = "mission-profile";
   const claimedRef = doc(db, "users", uid, "completed_missions", missionId);
-  const claimedSnap = await getDoc(claimedRef);
+  const userRef = doc(db, "users", uid);
 
-  await setDoc(
-    doc(db, "users", uid),
-    {
+  const alreadyClaimed = await runTransaction(db, async (tx) => {
+    const claimedSnap = await tx.get(claimedRef);
+    const userSnap = await tx.get(userRef);
+    const uData = userSnap.exists() ? userSnap.data() : {};
+
+    const profilePatch = {
       profile_survey: cleanPayload,
       profile_completed: true,
       profile_updated_at: serverTimestamp()
-    },
-    { merge: true }
-  );
+    };
 
-  if (claimedSnap.exists()) {
+    if (claimedSnap.exists()) {
+      tx.set(userRef, profilePatch, { merge: true });
+      return true;
+    }
+
+    const curSaldo = Number(uData.saldo ?? uData.poin ?? 0);
+    const curPoin = Number(uData.poin ?? curSaldo);
+
+    tx.set(claimedRef, {
+      mission_id: missionId,
+      title: "Lengkapi Survei Profil",
+      reward: safeReward,
+      claimed_at: serverTimestamp()
+    });
+
+    tx.set(
+      userRef,
+      {
+        ...profilePatch,
+        poin: curPoin + safeReward,
+        saldo: curSaldo + safeReward
+      },
+      { merge: true }
+    );
+
+    return false;
+  });
+
+  if (alreadyClaimed) {
     return { reward: 0, alreadyClaimed: true, profileSurvey: cleanPayload, historyItem: null };
   }
-
-  await setDoc(claimedRef, {
-    mission_id: missionId,
-    title: "Lengkapi Survei Profil",
-    reward: safeReward,
-    claimed_at: serverTimestamp()
-  });
-
-  await updateDoc(doc(db, "users", uid), {
-    poin: increment(safeReward),
-    saldo: increment(safeReward)
-  });
 
   const histRes = await recordPointHistory(uid, {
     type: "profile_survey",
@@ -309,14 +339,7 @@ export async function saveProfileSurveyAndClaim(uid, profileSurvey, reward = 200
     alreadyClaimed: false,
     profileSurvey: cleanPayload,
     historyError: histRes?.error || null,
-    historyItem: {
-      id: `local-${Date.now()}`,
-      type: "profile_survey",
-      title: "Survei Profil Responden",
-      note: "Data profil demografi tersimpan & bonus harian terbuka",
-      amount: safeReward,
-      created_at: Date.now()
-    }
+    historyItem
   };
 }
 
@@ -365,50 +388,70 @@ export async function claimDailyBonus(uid, knownCompletedIds = null) {
   }
 
   const userRef = doc(db, "users", uid);
-  const snap = await getDoc(userRef);
-  const data = snap.exists() ? snap.data() : {};
-  const lastMs = toMillis(data.last_daily_claim);
   const nowMs = Date.now();
 
-  if (data.last_daily_claim && nowMs - lastMs < ONE_DAY_MS) {
+  const txResult = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(userRef);
+    const data = snap.exists() ? snap.data() : {};
+    const lastMs = toMillis(data.last_daily_claim);
+
+    if (data.last_daily_claim && nowMs - lastMs < ONE_DAY_MS) {
+      return {
+        blocked: true,
+        remainingMs: ONE_DAY_MS - (nowMs - lastMs),
+        nextStreak: Number(data.daily_streak || 0),
+        amount: 0
+      };
+    }
+
+    const nextStreak = (Number(data.daily_streak || 0) % SURVEY_CONFIG.dailyBonus.cycleDays) + 1;
+    const amount = getDailyStreakReward(nextStreak);
+    const curSaldo = Number(data.saldo ?? data.poin ?? 0);
+    const curPoin = Number(data.poin ?? curSaldo);
+
+    tx.set(
+      userRef,
+      {
+        poin: curPoin + amount,
+        saldo: curSaldo + amount,
+        daily_streak: nextStreak,
+        last_daily_claim: serverTimestamp()
+      },
+      { merge: true }
+    );
+
+    return { blocked: false, remainingMs: 0, nextStreak, amount };
+  });
+
+  if (txResult.blocked) {
     return {
       reward: 0,
-      remainingMs: ONE_DAY_MS - (nowMs - lastMs),
+      remainingMs: txResult.remainingMs,
       surveyRequired: false,
-      nextStreak: Number(data.daily_streak || 0),
+      nextStreak: txResult.nextStreak,
       historyItem: null
     };
   }
 
-  const nextStreak = (Number(data.daily_streak || 0) % SURVEY_CONFIG.dailyBonus.cycleDays) + 1;
-  const amount = getDailyStreakReward(nextStreak);
-
-  await updateDoc(userRef, {
-    poin: increment(amount),
-    saldo: increment(amount),
-    daily_streak: nextStreak,
-    last_daily_claim: serverTimestamp()
-  });
-
   const histRes = await recordPointHistory(uid, {
     type: "daily_bonus",
-    title: `Bonus Harian (Hari ke-${nextStreak})`,
+    title: `Bonus Harian (Hari ke-${txResult.nextStreak})`,
     note: "Klaim bonus harian setelah menyelesaikan survei",
-    amount
+    amount: txResult.amount
   });
 
   return {
-    reward: amount,
+    reward: txResult.amount,
     remainingMs: 0,
     surveyRequired: false,
-    nextStreak,
+    nextStreak: txResult.nextStreak,
     historyError: histRes?.error || null,
     historyItem: {
       id: `local-${Date.now()}`,
       type: "daily_bonus",
-      title: `Bonus Harian (Hari ke-${nextStreak})`,
+      title: `Bonus Harian (Hari ke-${txResult.nextStreak})`,
       note: "Klaim bonus harian setelah menyelesaikan survei",
-      amount,
+      amount: txResult.amount,
       created_at: Date.now()
     }
   };
@@ -425,48 +468,42 @@ export async function applyReferralCode(userUid, rawCode) {
   }
 
   const currentUserRef = doc(db, "users", userUid);
-  const currentSnap = await getDoc(currentUserRef);
-  const currentData = currentSnap.exists() ? currentSnap.data() : {};
 
-  if (currentData.referred_by || currentData.referral_claimed) {
-    return { applied: false, reason: "Akun ini sudah pernah memakai kode referral." };
-  }
+  return runTransaction(db, async (tx) => {
+    const currentSnap = await tx.get(currentUserRef);
+    const currentData = currentSnap.exists() ? currentSnap.data() : {};
 
-  const ownCode = normalizeReferralCode(currentData.referral_code || getReferralCode(userUid));
-  if (ownCode && ownCode === normalizedInput) {
-    return { applied: false, reason: "Tidak bisa memakai kode referral milik sendiri." };
-  }
+    if (currentData.referred_by || currentData.referral_claimed) {
+      return { applied: false, reason: "Akun ini sudah pernah memakai kode referral." };
+    }
 
-  if (!normalizedInput.startsWith("SP") || normalizedInput.length < 4) {
-    return { applied: false, reason: "Format kode referral tidak valid (contoh: SP-ABC123)." };
-  }
+    const ownCode = normalizeReferralCode(currentData.referral_code || getReferralCode(userUid));
+    if (ownCode && ownCode === normalizedInput) {
+      return { applied: false, reason: "Tidak bisa memakai kode referral milik sendiri." };
+    }
 
-  await updateDoc(currentUserRef, {
-    referred_code_input: normalizedInput,
-    referral_claimed: true,
-    referral_claimed_at: serverTimestamp()
+    if (!normalizedInput.startsWith("SP") || normalizedInput.length < 4) {
+      return { applied: false, reason: "Format kode referral tidak valid (contoh: SP-ABC123)." };
+    }
+
+    tx.set(
+      currentUserRef,
+      {
+        referred_code_input: normalizedInput,
+        referral_claimed: true,
+        referral_claimed_at: serverTimestamp()
+      },
+      { merge: true }
+    );
+
+    return { applied: true, bonus: 0, code: normalizedInput };
   });
-
-  return { applied: true, bonus: 0, code: normalizedInput };
 }
 
-// Dipanggil saat admin menyetujui (approve) penarikan dana
 export async function settleReferralBonusOnApprove(withdrawerUid, withdrawAmount, wdDocId = "") {
   const amount = Math.max(0, Number(withdrawAmount) || 0);
   if (!isFirebaseConfigured || !withdrawerUid || amount <= 0) {
     return { bonus: 0, referrerUid: null, alreadySettled: false };
-  }
-
-  if (wdDocId) {
-    const wdRef = doc(db, "withdrawals", wdDocId);
-    const wdSnap = await getDoc(wdRef);
-    if (wdSnap.exists() && wdSnap.data()?.referral_rewarded === true) {
-      return {
-        bonus: Number(wdSnap.data()?.referral_bonus_amount || 0),
-        referrerUid: wdSnap.data()?.referrer_uid || null,
-        alreadySettled: true
-      };
-    }
   }
 
   const userSnap = await getDoc(doc(db, "users", withdrawerUid));
@@ -494,36 +531,70 @@ export async function settleReferralBonusOnApprove(withdrawerUid, withdrawAmount
     return { bonus: 0, referrerUid: null, alreadySettled: false };
   }
 
-  const bonus = Math.floor(amount * REFERRAL_WITHDRAW_RATE);
+  const bonus = Math.floor(amount * APP_CONFIG.referralWithdrawRate);
   if (bonus <= 0) {
     return { bonus: 0, referrerUid, alreadySettled: false };
   }
 
-  await setDoc(
-    doc(db, "users", referrerUid),
-    {
-      poin: increment(bonus),
-      saldo: increment(bonus),
-      referral_bonus: increment(bonus)
-    },
-    { merge: true }
-  );
+  const wdRef = wdDocId ? doc(db, "withdrawals", wdDocId) : null;
+  const refUserRef = doc(db, "users", referrerUid);
 
-  await recordPointHistory(referrerUid, {
-    type: "referral_bonus",
-    title: "Bonus Referral 10%",
-    note: `Dari penarikan dana teman yang disetujui (${formatRupiahSafe(amount)})`,
-    amount: bonus
+  const txOutcome = await runTransaction(db, async (tx) => {
+    if (wdRef) {
+      const wdSnap = await tx.get(wdRef);
+      if (wdSnap.exists() && wdSnap.data()?.referral_rewarded === true) {
+        return {
+          alreadySettled: true,
+          bonus: Number(wdSnap.data()?.referral_bonus_amount || 0),
+          referrerUid: wdSnap.data()?.referral_uid || referrerUid
+        };
+      }
+    }
+
+    const refSnap = await tx.get(refUserRef);
+    const refData = refSnap.exists() ? refSnap.data() : {};
+    const curSaldo = Number(refData.saldo ?? refData.poin ?? 0);
+    const curPoin = Number(refData.poin ?? curSaldo);
+    const curRefBonus = Number(refData.referral_bonus ?? 0);
+
+    tx.set(
+      refUserRef,
+      {
+        poin: curPoin + bonus,
+        saldo: curSaldo + bonus,
+        referral_bonus: curRefBonus + bonus
+      },
+      { merge: true }
+    );
+
+    if (wdRef) {
+      tx.set(
+        wdRef,
+        {
+          referral_rewarded: true,
+          referral_uid: referrerUid,
+          referral_bonus_amount: bonus,
+          referral_settled_at: serverTimestamp()
+        },
+        { merge: true }
+      );
+    }
+
+    return { alreadySettled: false, bonus, referrerUid };
   });
 
-  if (wdDocId) {
-    await updateDoc(doc(db, "withdrawals", wdDocId), {
-      referral_rewarded: true,
-      referral_uid: referrerUid,
-      referral_bonus_amount: bonus,
-      referral_settled_at: serverTimestamp()
+  if (!txOutcome.alreadySettled && txOutcome.bonus > 0) {
+    await recordPointHistory(referrerUid, {
+      type: "referral_bonus",
+      title: "Bonus Referral 10%",
+      note: `Dari penarikan dana teman yang disetujui (${formatRupiahSafe(amount)})`,
+      amount: txOutcome.bonus
     });
   }
 
-  return { bonus, referrerUid, alreadySettled: false };
+  return {
+    bonus: txOutcome.bonus,
+    referrerUid: txOutcome.referrerUid,
+    alreadySettled: txOutcome.alreadySettled
+  };
 }
