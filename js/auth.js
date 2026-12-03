@@ -20,7 +20,7 @@ import { auth, db } from "./firebaseConfig.js";
 function generateReferralCode(uid = "") {
   const cleanSeed = String(uid || "").replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 5);
   const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
-  return `SP${cleanSeed || "USER"}${rand}`;
+  return `SP-${cleanSeed || "USER"}${rand}`;
 }
 
 async function findReferrerUidByCode(code) {
@@ -37,38 +37,55 @@ async function findReferrerUidByCode(code) {
   }
 }
 
-export async function ensureUserProfileDoc(user, options = {}) {
-  if (!user || !user.uid) return null;
-
-  const userRef = doc(db, "users", user.uid);
-  const snap = await getDoc(userRef);
-
-  if (snap.exists()) {
-    return { id: snap.id, ...snap.data() };
-  }
-
-  const referrerUid = options.referralCode
-    ? await findReferrerUidByCode(options.referralCode)
-    : "";
-
-  const newProfile = {
-    uid: user.uid,
-    email: user.email || "",
-    displayName: options.displayName || user.displayName || (user.email ? user.email.split("@")[0] : "Pengguna"),
+export function buildFallbackProfile(user, displayName = "") {
+  return {
+    uid: user?.uid || "",
+    email: user?.email || "",
+    displayName:
+      displayName ||
+      user?.displayName ||
+      (user?.email ? user.email.split("@")[0] : "Pengguna"),
     role: "user",
     points: 0,
     balance: 0,
+    totalWithdrawn: 0,
     dailyStreak: 0,
     lastDailyClaimDate: "",
-    referralCode: generateReferralCode(user.uid),
-    referredBy: referrerUid || "",
-    profileSurvey: null,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp()
+    referralCode: generateReferralCode(user?.uid || ""),
+    referredBy: "",
+    profileSurvey: null
   };
+}
 
-  await setDoc(userRef, newProfile, { merge: true });
-  return { id: user.uid, ...newProfile };
+export async function ensureUserProfileDoc(user, options = {}) {
+  if (!user || !user.uid) return null;
+
+  const fallback = buildFallbackProfile(user, options.displayName || "");
+  const userRef = doc(db, "users", user.uid);
+
+  try {
+    const snap = await getDoc(userRef);
+    if (snap.exists()) {
+      return { id: snap.id, ...fallback, ...snap.data() };
+    }
+
+    const referrerUid = options.referralCode
+      ? await findReferrerUidByCode(options.referralCode)
+      : "";
+
+    const newProfile = {
+      ...fallback,
+      referredBy: referrerUid || "",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    };
+
+    await setDoc(userRef, newProfile, { merge: true });
+    return { id: user.uid, ...newProfile };
+  } catch (err) {
+    console.warn("ensureUserProfileDoc fallback:", err?.message || err);
+    return { id: user.uid, ...fallback };
+  }
 }
 
 export async function registerUser({ email, password, displayName = "", referralCode = "" }) {
@@ -86,7 +103,7 @@ export async function registerUser({ email, password, displayName = "", referral
   try {
     const cred = await createUserWithEmailAndPassword(auth, cleanEmail, cleanPassword);
     if (cleanName) {
-      await updateProfile(cred.user, { displayName: cleanName });
+      await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
     }
 
     const profile = await ensureUserProfileDoc(cred.user, {
@@ -146,17 +163,25 @@ export async function logoutUser() {
   }
 }
 
+export function redirectToDashboard(dashboardPath = "./dashboard.html") {
+  if (typeof window !== "undefined") {
+    window.location.replace(dashboardPath);
+  }
+}
+
 export function subscribeAuthState(callback) {
   return onAuthStateChanged(auth, async (user) => {
     if (!user) {
       callback(null, null);
       return;
     }
-    try {
-      const profile = await ensureUserProfileDoc(user);
-      callback(user, profile);
-    } catch {
-      callback(user, null);
+
+    const fallback = buildFallbackProfile(user);
+    callback(user, fallback);
+
+    const synced = await ensureUserProfileDoc(user);
+    if (synced) {
+      callback(user, synced);
     }
   });
 }
