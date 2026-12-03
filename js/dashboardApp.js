@@ -4,6 +4,9 @@ import { isFirebaseConfigured } from "./firebaseConfig.js";
 import {
   SURVEY_CONFIG,
   DEFAULT_MISSIONS,
+  getDailyStreakReward,
+  getDailyCycleDay,
+  hasCompletedAnySurvey,
   subscribeUserRealtime,
   applyReferralCode,
   getReferralCode,
@@ -57,15 +60,57 @@ function formatRemainingTime(ms = 0) {
   return `${mins} menit`;
 }
 
+function syncDailyBonusUI() {
+  const btn = document.getElementById("btnClaimDaily");
+  const badge = document.getElementById("dailyBonusBadge");
+  const dayLabel = document.getElementById("dailyBonusDayLabel");
+  const statusEl = document.getElementById("dailyBonusStatus");
+
+  const currentStreak = Number(currentUser?.daily_streak || 0);
+  const nextCycleDay = getDailyCycleDay(currentStreak);
+  const nextReward = getDailyStreakReward(nextCycleDay);
+
+  if (dayLabel) {
+    dayLabel.textContent = `Bonus Harian (Hari ke-${nextCycleDay})`;
+  }
+  if (badge) {
+    badge.textContent = `+${formatRupiah(nextReward)}`;
+  }
+
+  const surveyDone = hasCompletedAnySurvey(completedMissionIds);
+
+  if (!surveyDone) {
+    if (btn) {
+      btn.disabled = true;
+      btn.className =
+        "w-full py-3 rounded-2xl bg-slate-200 text-slate-500 font-bold text-sm border border-slate-300 transition cursor-not-allowed";
+      btn.textContent = "Selesaikan Survei Dulu";
+    }
+    if (statusEl) {
+      statusEl.textContent =
+        "Selesaikan minimal 1 survei terlebih dahulu untuk membuka bonus harian (Hari 1–6: Rp500, Hari ke-7: Rp1.000).";
+    }
+    return;
+  }
+
+  if (btn) {
+    btn.disabled = false;
+    btn.className =
+      "w-full py-3 rounded-2xl bg-skysoft hover:bg-[#99CCE0] text-slate-900 font-bold text-sm border border-skydeep/20 transition";
+    btn.textContent = `Klaim Bonus Hari ke-${nextCycleDay} (+${formatRupiah(nextReward)})`;
+  }
+  if (statusEl) {
+    statusEl.textContent =
+      nextCycleDay === 7
+        ? "Survei selesai! Hari ke-7 berhadiah Rp1.000 siap diklaim."
+        : `Survei selesai! Bonus hari ke-${nextCycleDay} sebesar ${formatRupiah(nextReward)} siap diklaim.`;
+  }
+}
+
 function renderRewardLabels() {
   const featuredEl = document.getElementById("featuredSurveyRewardText");
   if (featuredEl) {
     featuredEl.textContent = formatRupiah(SURVEY_CONFIG.featuredSurvey.reward);
-  }
-
-  const dailyBadgeEl = document.getElementById("dailyBonusBadge");
-  if (dailyBadgeEl) {
-    dailyBadgeEl.textContent = `+${formatRupiah(SURVEY_CONFIG.dailyBonusReward)}`;
   }
 
   const totalMissions = DEFAULT_MISSIONS.reduce((sum, m) => sum + (Number(m.reward) || 0), 0);
@@ -73,6 +118,8 @@ function renderRewardLabels() {
   if (totalMissionsEl) {
     totalMissionsEl.textContent = `Total Misi Tersedia: ${formatRupiah(totalMissions)}`;
   }
+
+  syncDailyBonusUI();
 }
 
 function syncSurveyButtonState() {
@@ -133,6 +180,7 @@ function renderMissionsList() {
         if (res.alreadyClaimed) {
           completedMissionIds.add(mission.id);
           renderMissionsList();
+          syncDailyBonusUI();
           showDashAlert("Misi ini sudah pernah diklaim sebelumnya.", "info");
           return;
         }
@@ -144,6 +192,7 @@ function renderMissionsList() {
         renderWithdrawProgress(nextSaldo);
         withdrawController?.syncUser({ saldo: nextSaldo, poin: nextPoin });
         renderMissionsList();
+        syncDailyBonusUI();
         showDashAlert(`Misi selesai! Bonus ${formatRupiah(res.reward)} masuk ke saldo.`, "success");
       } catch (err) {
         btn.disabled = false;
@@ -163,6 +212,7 @@ async function refreshMissionsState(uid) {
   }
   syncSurveyButtonState();
   renderMissionsList();
+  syncDailyBonusUI();
 }
 
 function updateUserUI(userData) {
@@ -204,6 +254,8 @@ function updateUserUI(userData) {
     const cleanUid = String(currentUser.uid || "MEMBER").replace(/[^a-zA-Z0-9]/g, "").slice(-6).toUpperCase();
     refCode.textContent = currentUser.referral_code || `SP-${cleanUid}`;
   }
+
+  syncDailyBonusUI();
 }
 
 renderRewardLabels();
@@ -268,6 +320,7 @@ document.getElementById("btnStartSurvey")?.addEventListener("click", async () =>
     completedMissionIds.add(SURVEY_CONFIG.featuredSurvey.id);
     if (res.alreadyClaimed) {
       syncSurveyButtonState();
+      syncDailyBonusUI();
       showDashAlert("Survei unggulan ini sudah kamu klaim sebelumnya.", "info");
       return;
     }
@@ -278,7 +331,8 @@ document.getElementById("btnStartSurvey")?.addEventListener("click", async () =>
     renderWithdrawProgress(nextSaldo);
     withdrawController?.syncUser({ saldo: nextSaldo, poin: nextPoin });
     syncSurveyButtonState();
-    showDashAlert(`Survei selesai! Kamu mendapat ${formatRupiah(res.reward)}.`, "success");
+    syncDailyBonusUI();
+    showDashAlert(`Survei selesai! Kamu mendapat ${formatRupiah(res.reward)} dan bonus harian terbuka.`, "success");
   } catch (err) {
     syncSurveyButtonState();
     showDashAlert(`Gagal menyelesaikan survei: ${err?.code || err?.message}`, "error");
@@ -292,7 +346,14 @@ document.getElementById("btnClaimDaily")?.addEventListener("click", async () => 
   if (btn) btn.disabled = true;
 
   try {
-    const res = await claimDailyBonus(currentUser.uid, SURVEY_CONFIG.dailyBonusReward);
+    const res = await claimDailyBonus(currentUser.uid, completedMissionIds);
+
+    if (res.surveyRequired) {
+      syncDailyBonusUI();
+      showDashAlert("Selesaikan minimal 1 survei dulu sebelum klaim bonus harian.", "info");
+      return;
+    }
+
     if (res.reward <= 0 && res.remainingMs > 0) {
       const waitText = formatRemainingTime(res.remainingMs);
       if (statusEl) {
@@ -305,16 +366,16 @@ document.getElementById("btnClaimDaily")?.addEventListener("click", async () => 
 
     const nextSaldo = Number(currentUser.saldo ?? currentUser.poin ?? 0) + res.reward;
     const nextPoin = Number(currentUser.poin ?? nextSaldo) + res.reward;
-    updateUserUI({ saldo: nextSaldo, poin: nextPoin });
+    updateUserUI({
+      saldo: nextSaldo,
+      poin: nextPoin,
+      daily_streak: res.nextStreak
+    });
     renderWithdrawProgress(nextSaldo);
     withdrawController?.syncUser({ saldo: nextSaldo, poin: nextPoin });
-    if (statusEl) {
-      statusEl.textContent = `Bonus harian ${formatRupiah(res.reward)} sudah masuk! Tersedia lagi dalam 24 jam.`;
-    }
-    if (btn) btn.disabled = false;
     showDashAlert(`Bonus harian ${formatRupiah(res.reward)} berhasil diklaim!`, "success");
   } catch (err) {
-    if (btn) btn.disabled = false;
+    syncDailyBonusUI();
     showDashAlert(`Gagal klaim bonus harian: ${err?.code || err?.message}`, "error");
   }
 });
