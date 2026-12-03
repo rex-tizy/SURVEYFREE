@@ -18,6 +18,7 @@ import {
   hasCompletedAnySurvey,
   subscribeUserRealtime,
   subscribePointHistory,
+  subscribeReferralMembers,
   applyReferralCode,
   getReferralCode,
   claimDailyBonus,
@@ -31,9 +32,11 @@ const TARGET_WD = APP_CONFIG.targetWithdraw;
 let currentUser = null;
 let unsubscribeUser = null;
 let unsubscribeHistory = null;
+let unsubscribeReferrals = null;
 let withdrawController = null;
 let completedMissionIds = new Set();
 let localPointHistory = [];
+let liveReferralMembers = [];
 
 function showDashAlert(message, type = "info") {
   const box = document.getElementById("dashAlert");
@@ -101,7 +104,11 @@ function syncEngagementWidgets() {
   if (countText) countText.textContent = `${milestone.score}/${milestone.maxScore} langkah`;
   if (descText) descText.textContent = milestone.statusLabel;
 
-  const boardRows = buildCommunityHighlightRows(currentUser || {}, formatRupiah);
+  const boardRows = buildCommunityHighlightRows(
+    currentUser || {},
+    formatRupiah,
+    liveReferralMembers
+  );
   renderCommunityLeaderboard(boardRows);
 }
 
@@ -651,6 +658,10 @@ document.getElementById("btnLogout")?.addEventListener("click", () => {
     unsubscribeHistory();
     unsubscribeHistory = null;
   }
+  if (typeof unsubscribeReferrals === "function") {
+    unsubscribeReferrals();
+    unsubscribeReferrals = null;
+  }
   logoutUser();
 });
 
@@ -798,6 +809,8 @@ watchSession((userData) => {
     showDashAlert("Tampilan & alur berjalan di mode awal. Hubungkan Firebase di js/firebaseConfig.js untuk menyimpan data asli.", "info");
   }
 
+  liveReferralMembers = [];
+
   const normalized = {
     ...userData,
     referral_code: userData.referral_code || getReferralCode(userData.uid || "")
@@ -811,6 +824,9 @@ watchSession((userData) => {
   }
   if (typeof unsubscribeHistory === "function") {
     unsubscribeHistory();
+  }
+  if (typeof unsubscribeReferrals === "function") {
+    unsubscribeReferrals();
   }
 
   if (normalized.uid && isFirebaseConfigured) {
@@ -830,6 +846,18 @@ watchSession((userData) => {
           `Gagal memuat riwayat poin: ${histErr?.code || histErr?.message}. Cek Firestore Rules untuk point_history.`,
           "error"
         );
+      }
+    );
+
+    unsubscribeReferrals = subscribeReferralMembers(
+      normalized.uid,
+      (refRows) => {
+        liveReferralMembers = refRows;
+        syncEngagementWidgets();
+      },
+      () => {
+        liveReferralMembers = [];
+        syncEngagementWidgets();
       }
     );
   }
