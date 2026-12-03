@@ -16,54 +16,93 @@ function setText(selector, value) {
   if (el) el.textContent = value;
 }
 
-function showMessage(selector, message, isError = false) {
-  const el = document.querySelector(selector);
+function showDashAlert(message, isError = false) {
+  const el = document.querySelector("#dashAlert");
   if (!el) return;
   el.textContent = message || "";
-  el.style.color = isError ? "#f87171" : "#34d399";
+  el.className = isError
+    ? "p-3 rounded-2xl text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200"
+    : "p-3 rounded-2xl text-xs font-medium bg-skysoft/50 text-slate-900 border border-skysoft";
+  el.classList.remove("hidden");
 }
 
-function renderBalanceGoal(balance = 0) {
+function renderBalanceGoal(balance = 0, points = 0, totalWithdrawn = 0) {
   const minWithdraw = Number(APP_CONFIG.minWithdraw || 100000);
   const current = Math.max(0, Number(balance || 0));
   const pct = Math.min(100, Math.round((current / minWithdraw) * 100));
+  const remaining = Math.max(0, minWithdraw - current);
 
-  setText("#userBalance", formatRupiah(current));
-  setText("#withdrawTargetText", `${formatRupiah(current)} / ${formatRupiah(minWithdraw)} (${pct}%)`);
+  setText("#saldoText", formatRupiah(current));
+  setText("#gameSaldoText", formatRupiah(current));
+  setText(
+    "#poinSubText",
+    `Poin: ${Number(points || 0).toLocaleString("id-ID")} • Total WD: ${formatRupiah(totalWithdrawn)}`
+  );
+  setText("#homeProgressLabel", `${pct}% menuju penarikan`);
+  setText("#wdCurrentSaldoLabel", `Saldo: ${formatRupiah(current)}`);
+  setText(
+    "#wdRemainingText",
+    remaining === 0
+      ? "Saldo sudah mencapai batas minimum penarikan Rp100.000"
+      : `Tambah ${formatRupiah(remaining)} lagi untuk bisa menarik saldo`
+  );
 
-  const barEl = document.querySelector("#withdrawProgressBar");
-  if (barEl) {
-    barEl.style.width = `${pct}%`;
-  }
+  const homeBar = document.querySelector("#homeProgressBar");
+  if (homeBar) homeBar.style.width = `${pct}%`;
+
+  const wdBar = document.querySelector("#wdProgressBar");
+  if (wdBar) wdBar.style.width = `${pct}%`;
+}
+
+function applyProfileToUI(user, profile = {}) {
+  const name =
+    profile?.displayName ||
+    user?.displayName ||
+    (user?.email ? user.email.split("@")[0] : "Pengguna");
+
+  setText("#userGreeting", `Halo, ${name}`);
+  setText("#referralCodeBox", profile?.referralCode || "SP-MEMBER");
+  renderBalanceGoal(
+    profile?.balance || 0,
+    profile?.points || 0,
+    profile?.totalWithdrawn || 0
+  );
 }
 
 function renderProviders(uid) {
-  const container = document.querySelector("#providersList");
+  const container = document.querySelector("#providerHubList");
   if (!container) return;
 
   const providers = getSurveyProviders(uid);
+  if (!providers.length) {
+    container.innerHTML = `<p class="text-xs text-slate-500">Belum ada penyedia survei aktif.</p>`;
+    return;
+  }
+
   container.innerHTML = providers
     .map(
       (p) => `
-      <div style="border:1px solid #334155;border-radius:12px;padding:14px;margin-bottom:10px;background:#0f172a;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-          <strong>${p.name}</strong>
-          <span style="font-size:0.78rem;padding:2px 8px;border-radius:999px;background:#1e293b;color:#38bdf8;">
-            ${p.badge || "Survei"}
-          </span>
+      <div class="p-3.5 rounded-2xl bg-skypale/70 border border-skysoft/70 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-bold text-slate-900">${p.name}</span>
+          <span class="px-2 py-0.5 rounded-full bg-skysoft text-slate-900 text-[10px] font-bold">${p.badge || "Survei"}</span>
         </div>
-        <p style="font-size:0.88rem;color:#cbd5e1;margin:6px 0;">${p.description || ""}</p>
-        <div style="font-size:0.8rem;color:#94a3b8;margin-bottom:10px;">
-          Estimasi: ${p.estimatedReward || "-"} • Durasi: ${p.estimatedTime || "-"}
+        <p class="text-xs text-slate-600">${p.description || ""}</p>
+        <div class="flex items-center justify-between gap-2 pt-1">
+          <span class="text-[11px] text-slate-500">${p.estimatedReward || ""} • ${p.estimatedTime || ""}</span>
+          <button
+            type="button"
+            data-provider-id="${p.id}"
+            ${p.isReady ? "" : "disabled"}
+            class="px-3 py-1.5 rounded-xl text-xs font-bold border ${
+              p.isReady
+                ? "bg-skysoft hover:bg-[#99CCE0] text-slate-900 border-skydeep/20"
+                : "bg-slate-200 text-slate-500 border-slate-300 cursor-not-allowed"
+            }"
+          >
+            ${p.isReady ? "Buka" : "Segera Hadir"}
+          </button>
         </div>
-        <button
-          type="button"
-          data-provider-id="${p.id}"
-          ${p.isReady ? "" : "disabled"}
-          style="padding:8px 14px;border-radius:8px;border:0;cursor:${p.isReady ? "pointer" : "not-allowed"};background:${p.isReady ? "#0284c7" : "#334155"};color:#fff;"
-        >
-          ${p.isReady ? "Buka Survei" : "Segera Hadir"}
-        </button>
       </div>
     `
     )
@@ -71,11 +110,11 @@ function renderProviders(uid) {
 }
 
 function renderTransactions(items = []) {
-  const container = document.querySelector("#transactionsList");
+  const container = document.querySelector("#pointHistoryList");
   if (!container) return;
 
   if (!items.length) {
-    container.innerHTML = `<p style="color:#94a3b8;font-size:0.9rem;">Belum ada riwayat poin atau transaksi.</p>`;
+    container.innerHTML = `<p class="text-xs text-slate-500">Belum ada riwayat poin.</p>`;
     return;
   }
 
@@ -83,14 +122,14 @@ function renderTransactions(items = []) {
     .map((tx) => {
       const amt = Number(tx.amount || 0);
       const sign = amt > 0 ? "+" : "";
-      const color = amt >= 0 ? "#34d399" : "#f87171";
+      const colorClass = amt >= 0 ? "text-skydark" : "text-rose-600";
       return `
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #1e293b;gap:12px;">
+        <div class="flex items-center justify-between py-2 border-b border-skysoft/50 last:border-b-0 gap-2">
           <div>
-            <div style="font-size:0.9rem;font-weight:600;">${tx.title || tx.type || "Aktivitas"}</div>
-            <div style="font-size:0.78rem;color:#94a3b8;">${tx.status ? `Status: ${tx.status}` : tx.type || ""}</div>
+            <div class="text-xs font-bold text-slate-900">${tx.title || tx.type || "Aktivitas"}</div>
+            <div class="text-[11px] text-slate-500">${tx.status ? `Status: ${tx.status}` : tx.type || ""}</div>
           </div>
-          <div style="font-weight:700;color:${color};white-space:nowrap;">
+          <div class="text-xs font-extrabold ${colorClass} whitespace-nowrap">
             ${sign}${formatRupiah(amt)}
           </div>
         </div>
@@ -99,34 +138,40 @@ function renderTransactions(items = []) {
     .join("");
 }
 
-async function renderLeaderboard() {
-  const container = document.querySelector("#leaderboardList");
+async function renderCommunityBoard() {
+  const container = document.querySelector("#communityBoardList");
   if (!container) return;
 
-  const rows = await fetchLeaderboard(10);
+  const rows = await fetchLeaderboard(5).catch(() => []);
   if (!rows.length) {
-    container.innerHTML = `<p style="color:#94a3b8;font-size:0.9rem;">Data peringkat belum tersedia.</p>`;
+    container.innerHTML = `<p class="text-xs text-slate-500">Belum ada data papan komunitas.</p>`;
     return;
   }
 
   container.innerHTML = rows
     .map(
       (r) => `
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #1e293b;">
-        <span><strong>#${r.rank}</strong> ${r.displayName}</span>
-        <span style="color:#38bdf8;font-weight:600;">${Number(r.points || 0).toLocaleString("id-ID")} poin</span>
+      <div class="flex items-center justify-between py-1.5 border-b border-skysoft/40 last:border-b-0 text-xs">
+        <span class="font-semibold text-slate-800">#${r.rank} ${r.displayName}</span>
+        <span class="font-bold text-skydark">${Number(r.points || 0).toLocaleString("id-ID")} poin</span>
       </div>
     `
     )
     .join("");
 }
 
+let isInitialized = false;
+
 export function initDashboardApp() {
+  if (isInitialized) return;
+  isInitialized = true;
+
   let activeUid = "";
+  let selectedMethod = "DANA";
   let stopUserListener = null;
   let stopTxListener = null;
 
-  subscribeAuthState(async (user, initialProfile) => {
+  subscribeAuthState((user, profile) => {
     if (typeof stopUserListener === "function") {
       stopUserListener();
       stopUserListener = null;
@@ -138,127 +183,152 @@ export function initDashboardApp() {
 
     if (!user) {
       activeUid = "";
-      if (window.location.pathname.endsWith("dashboard.html")) {
+      const path = window.location.pathname || "";
+      if (path.endsWith("dashboard.html") || path.endsWith("/dashboard")) {
         window.location.replace("./index.html");
       }
       return;
     }
 
     activeUid = user.uid;
+    applyProfileToUI(user, profile || {});
     renderProviders(activeUid);
-    renderLeaderboard();
+    renderCommunityBoard();
 
-    if (initialProfile) {
-      setText("#userName", initialProfile.displayName || user.email || "Pengguna");
-      setText("#userPoints", `${Number(initialProfile.points || 0).toLocaleString("id-ID")} poin`);
-      setText("#dailyStreak", `${Number(initialProfile.dailyStreak || 0)} hari`);
-      setText("#referralCodeText", initialProfile.referralCode || "-");
-      renderBalanceGoal(initialProfile.balance || 0);
+    try {
+      const userRef = doc(db, "users", activeUid);
+      stopUserListener = onSnapshot(
+        userRef,
+        (snap) => {
+          if (!snap.exists()) return;
+          applyProfileToUI(user, { ...(profile || {}), ...snap.data() });
+        },
+        (err) => {
+          console.warn("onSnapshot users:", err?.message || err);
+        }
+      );
+    } catch (err) {
+      console.warn("init users listener:", err?.message || err);
     }
 
-    const userRef = doc(db, "users", activeUid);
-    stopUserListener = onSnapshot(userRef, (snap) => {
-      if (!snap.exists()) return;
-      const data = snap.data() || {};
-      setText("#userName", data.displayName || user.email || "Pengguna");
-      setText("#userPoints", `${Number(data.points || 0).toLocaleString("id-ID")} poin`);
-      setText("#dailyStreak", `${Number(data.dailyStreak || 0)} hari`);
-      setText("#referralCodeText", data.referralCode || "-");
-      renderBalanceGoal(data.balance || 0);
-    });
-
-    stopTxListener = subscribeUserTransactions(
-      activeUid,
-      (items) => renderTransactions(items),
-      (errMsg) => showMessage("#dashboardStatus", errMsg, true)
-    );
+    try {
+      stopTxListener = subscribeUserTransactions(
+        activeUid,
+        (items) => renderTransactions(items),
+        () => renderTransactions([])
+      );
+    } catch (err) {
+      console.warn("init tx listener:", err?.message || err);
+    }
   });
 
-  const logoutBtn = document.querySelector("#logoutBtn");
-  if (logoutBtn) {
-    logoutBtn.addEventListener("click", async () => {
-      logoutBtn.disabled = true;
-      await logoutUser();
-      window.location.replace("./index.html");
-    });
-  }
+  document.querySelector("#btnLogout")?.addEventListener("click", async () => {
+    await logoutUser().catch(() => {});
+    window.location.replace("./index.html");
+  });
 
-  const dailyBtn = document.querySelector("#claimDailyBtn");
-  if (dailyBtn) {
-    dailyBtn.addEventListener("click", async () => {
-      if (!activeUid) return;
-      dailyBtn.disabled = true;
-      const res = await claimDailyBonus(activeUid);
-      showMessage("#dailyBonusStatus", res.message, !res.ok);
-      dailyBtn.disabled = false;
-    });
-  }
+  document.querySelector("#btnClaimDaily")?.addEventListener("click", async (e) => {
+    if (!activeUid) return;
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const res = await claimDailyBonus(activeUid).catch((err) => ({
+      ok: false,
+      message: err?.message || "Gagal klaim bonus harian."
+    }));
+    showDashAlert(res.message, !res.ok);
+    btn.disabled = false;
+  });
 
-  const providersEl = document.querySelector("#providersList");
-  if (providersEl) {
-    providersEl.addEventListener("click", (e) => {
-      const btn = e.target.closest("button[data-provider-id]");
-      if (!btn) return;
-      const pid = btn.getAttribute("data-provider-id");
-      const res = openSurveyProvider(pid, activeUid);
-      if (!res.ok) {
-        showMessage("#providerStatus", res.message, true);
-      }
-    });
-  }
+  document.querySelector("#providerHubList")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-provider-id]");
+    if (!btn) return;
+    const res = openSurveyProvider(btn.dataset.providerId, activeUid);
+    if (!res.ok) showDashAlert(res.message, true);
+  });
 
-  const profileForm = document.querySelector("#profileSurveyForm");
-  if (profileForm) {
-    profileForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      if (!activeUid) return;
+  document.querySelector("#btnStartSurvey")?.addEventListener("click", () => {
+    if (typeof window.switchDashboardTab === "function") {
+      window.switchDashboardTab("game");
+    }
+    document.querySelector("#profileSurveyCard")?.classList.remove("hidden");
+  });
 
-      const formData = new FormData(profileForm);
-      const submitBtn = profileForm.querySelector("button[type='submit']");
-      if (submitBtn) submitBtn.disabled = true;
+  document.querySelector("#btnCloseProfileSurvey")?.addEventListener("click", () => {
+    document.querySelector("#profileSurveyCard")?.classList.add("hidden");
+  });
 
-      const res = await submitProfileSurvey(activeUid, {
-        ageGroup: formData.get("ageGroup"),
-        gender: formData.get("gender"),
-        city: formData.get("city"),
-        occupation: formData.get("occupation"),
-        interest: formData.get("interest")
+  document.querySelector("#profileSurveyForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!activeUid) return;
+
+    const city = document.querySelector("#surveyLocation")?.value || "";
+    const occupation = document.querySelector("#surveyEmployment")?.value || "";
+    const gender = document.querySelector("#surveyGender")?.value || "";
+    const ageGroup = document.querySelector("#surveyAge")?.value || "";
+    const interest = document.querySelector("#surveyHouseholdDecision")?.value || "";
+
+    const res = await submitProfileSurvey(activeUid, {
+      ageGroup,
+      gender,
+      city,
+      occupation,
+      interest
+    }).catch((err) => ({ ok: false, message: err?.message || "Gagal menyimpan survei." }));
+
+    showDashAlert(res.message, !res.ok);
+    if (res.ok) {
+      document.querySelector("#profileSurveyCard")?.classList.add("hidden");
+    }
+  });
+
+  document.querySelectorAll(".wd-method-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedMethod = btn.dataset.method || "DANA";
+      document.querySelectorAll(".wd-method-btn").forEach((b) => {
+        const active = b === btn;
+        b.className = active
+          ? "wd-method-btn p-3.5 rounded-2xl border-2 border-skydeep bg-skysoft/35 text-left transition"
+          : "wd-method-btn p-3.5 rounded-2xl border border-skysoft/80 bg-skypale/50 text-left transition";
       });
-
-      showMessage("#profileSurveyStatus", res.message, !res.ok);
-      if (submitBtn) submitBtn.disabled = false;
     });
-  }
+  });
 
-  const withdrawForm = document.querySelector("#withdrawForm");
-  if (withdrawForm) {
-    withdrawForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      if (!activeUid) return;
+  document.querySelector("#withdrawForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!activeUid) return;
 
-      const formData = new FormData(withdrawForm);
-      const submitBtn = withdrawForm.querySelector("button[type='submit']");
-      if (submitBtn) submitBtn.disabled = true;
+    const amount = document.querySelector("#wdAmount")?.value || 0;
+    const accountNumber = document.querySelector("#wdTarget")?.value || "";
+    const accountName = document.querySelector("#userGreeting")?.textContent?.replace(/^Halo,\s*/i, "") || "Pengguna";
 
-      const res = await submitWithdrawRequest({
-        uid: activeUid,
-        amount: formData.get("amount"),
-        method: formData.get("method"),
-        accountNumber: formData.get("accountNumber"),
-        accountName: formData.get("accountName")
-      });
+    const res = await submitWithdrawRequest({
+      uid: activeUid,
+      amount,
+      method: selectedMethod,
+      accountNumber,
+      accountName
+    }).catch((err) => ({ ok: false, message: err?.message || "Gagal mengajukan penarikan." }));
 
-      showMessage("#withdrawStatus", res.message, !res.ok);
-      if (res.ok) withdrawForm.reset();
-      if (submitBtn) submitBtn.disabled = false;
-    });
-  }
+    showDashAlert(res.message, !res.ok);
+    if (res.ok) e.target.reset();
+  });
+
+  document.querySelector("#btnCopyReferral")?.addEventListener("click", async () => {
+    const code = document.querySelector("#referralCodeBox")?.textContent?.trim() || "";
+    if (!code) return;
+    try {
+      await navigator.clipboard?.writeText(code);
+      showDashAlert(`Kode referral ${code} disalin.`, false);
+    } catch {
+      showDashAlert(`Kode referral kamu: ${code}`, false);
+    }
+  });
 }
 
 if (typeof document !== "undefined") {
-  document.addEventListener("DOMContentLoaded", () => {
-    if (document.querySelector("#userBalance") || document.querySelector("#providersList")) {
-      initDashboardApp();
-    }
-  });
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initDashboardApp);
+  } else {
+    initDashboardApp();
+  }
 }
