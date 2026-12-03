@@ -12,6 +12,7 @@ import {
   getReferralCode,
   claimDailyBonus,
   claimMissionReward,
+  saveProfileSurveyAndClaim,
   getCompletedMissionIds
 } from "./features.js";
 
@@ -69,6 +70,167 @@ function applyLocalRewardIfOffline(amount) {
   renderWithdrawProgress(nextSaldo);
   withdrawController?.syncUser({ saldo: nextSaldo, poin: nextPoin });
 }
+
+function prefillProfileSurveyForm() {
+  const saved = currentUser?.profile_survey || {};
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el && val !== undefined && val !== null && val !== "") {
+      el.value = val;
+    }
+  };
+
+  setVal("surveyBirthDate", saved.birth_date);
+  setVal("surveyAge", saved.age);
+  setVal("surveyGender", saved.gender);
+  setVal("surveyLocation", saved.location);
+  setVal("surveyAreaType", saved.area_type);
+  setVal("surveyMaritalStatus", saved.marital_status);
+  setVal("surveyChildrenStatus", saved.children_status);
+  setVal("surveyEducation", saved.education);
+  setVal("surveyEmployment", saved.employment_status);
+  setVal("surveyMonthlyIncome", saved.monthly_income);
+  setVal("surveyHouseholdDecision", saved.household_decision);
+}
+
+function toggleProfileSurveyCard(show) {
+  const card = document.getElementById("profileSurveyCard");
+  if (!card) return;
+  if (show) {
+    prefillProfileSurveyForm();
+    card.classList.remove("hidden");
+    card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } else {
+    card.classList.add("hidden");
+  }
+}
+
+document.getElementById("surveyBirthDate")?.addEventListener("change", (e) => {
+  const val = e.target.value;
+  if (!val) return;
+  const parts = val.split("-");
+  const birthYear = Number(parts[0]);
+  const birthMonth = Number(parts[1]) - 1;
+  const birthDay = Number(parts[2]);
+  if (!birthYear) return;
+
+  const now = new Date();
+  let age = now.getFullYear() - birthYear;
+  const mDiff = now.getMonth() - birthMonth;
+  if (mDiff < 0 || (mDiff === 0 && now.getDate() < birthDay)) {
+    age -= 1;
+  }
+
+  const ageInput = document.getElementById("surveyAge");
+  if (ageInput && age >= 0 && age <= 120) {
+    ageInput.value = age;
+  }
+});
+
+document.getElementById("btnCloseProfileSurvey")?.addEventListener("click", () => {
+  toggleProfileSurveyCard(false);
+});
+
+document.getElementById("profileSurveyForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!currentUser?.uid) return;
+
+  const getVal = (id) => String(document.getElementById(id)?.value || "").trim();
+
+  const birthDate = getVal("surveyBirthDate");
+  const age = Number(getVal("surveyAge"));
+  const gender = getVal("surveyGender");
+  const location = getVal("surveyLocation");
+  const areaType = getVal("surveyAreaType");
+  const maritalStatus = getVal("surveyMaritalStatus");
+  const childrenStatus = getVal("surveyChildrenStatus");
+  const education = getVal("surveyEducation");
+  const employmentStatus = getVal("surveyEmployment");
+  const monthlyIncome = getVal("surveyMonthlyIncome");
+  const householdDecision = getVal("surveyHouseholdDecision");
+
+  if (
+    !birthDate ||
+    !age ||
+    !gender ||
+    !location ||
+    !areaType ||
+    !maritalStatus ||
+    !childrenStatus ||
+    !education ||
+    !employmentStatus ||
+    !monthlyIncome ||
+    !householdDecision
+  ) {
+    showDashAlert("Mohon lengkapi seluruh pertanyaan survei profil terlebih dahulu.", "error");
+    return;
+  }
+
+  const birthYear = Number(birthDate.split("-")[0]) || 0;
+  const mission = DEFAULT_MISSIONS.find((m) => m.id === "mission-profile") || {
+    id: "mission-profile",
+    reward: 20000
+  };
+
+  const submitBtn = document.getElementById("btnSubmitProfileSurvey");
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Menyimpan ke Database...";
+  }
+
+  try {
+    const res = await saveProfileSurveyAndClaim(
+      currentUser.uid,
+      {
+        age,
+        birth_date: birthDate,
+        birth_year: birthYear,
+        gender,
+        location,
+        area_type: areaType,
+        marital_status: maritalStatus,
+        children_status: childrenStatus,
+        education,
+        employment_status: employmentStatus,
+        monthly_income: monthlyIncome,
+        household_decision: householdDecision
+      },
+      mission.reward
+    );
+
+    completedMissionIds.add("mission-profile");
+    currentUser = {
+      ...(currentUser || {}),
+      profile_survey: res.profileSurvey,
+      profile_completed: true
+    };
+
+    if (res.alreadyClaimed) {
+      applyLocalRewardIfOffline(0);
+      renderMissionsList();
+      syncDailyBonusUI();
+      toggleProfileSurveyCard(false);
+      showDashAlert("Data survei profil berhasil diperbarui di database.", "success");
+      return;
+    }
+
+    applyLocalRewardIfOffline(res.reward);
+    renderMissionsList();
+    syncDailyBonusUI();
+    toggleProfileSurveyCard(false);
+    showDashAlert(
+      `Survei profil tersimpan! Hadiah ${formatRupiah(res.reward)} masuk dan bonus harian terbuka.`,
+      "success"
+    );
+  } catch (err) {
+    showDashAlert(`Gagal menyimpan survei profil: ${err?.code || err?.message}`, "error");
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Simpan Survei Profil & Klaim Rp20.000";
+    }
+  }
+});
 
 function syncDailyBonusUI() {
   const btn = document.getElementById("btnClaimDaily");
@@ -153,6 +315,7 @@ function renderMissionsList() {
 
   container.innerHTML = DEFAULT_MISSIONS.map((mission) => {
     const isDone = completedMissionIds.has(mission.id);
+    const isProfileMission = mission.id === "mission-profile";
     return `
       <div class="p-4 rounded-2xl bg-skypale/70 border border-skysoft/80 space-y-2.5">
         <div class="flex items-start justify-between gap-2">
@@ -167,14 +330,18 @@ function renderMissionsList() {
         <button
           type="button"
           data-mission-id="${mission.id}"
-          ${isDone ? "disabled" : ""}
+          ${isDone && !isProfileMission ? "disabled" : ""}
           class="claim-mission-btn w-full py-2.5 rounded-xl text-xs font-bold border transition ${
             isDone
-              ? "bg-emerald-100 text-emerald-800 border-emerald-300 cursor-default"
+              ? "bg-emerald-100 text-emerald-800 border-emerald-300"
               : "bg-skysoft hover:bg-[#99CCE0] text-slate-900 border-skydeep/20"
           }"
         >
-          ${isDone ? "Sudah Diklaim" : "Selesaikan & Klaim Hadiah"}
+          ${
+            isProfileMission
+              ? (isDone ? "Sudah Diklaim (Edit Data Profil)" : "Isi Survei Profil & Klaim")
+              : (isDone ? "Sudah Diklaim" : "Selesaikan & Klaim Hadiah")
+          }
         </button>
       </div>
     `;
@@ -183,6 +350,11 @@ function renderMissionsList() {
   container.querySelectorAll(".claim-mission-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const missionId = btn.dataset.missionId;
+      if (missionId === "mission-profile") {
+        toggleProfileSurveyCard(true);
+        return;
+      }
+
       const mission = DEFAULT_MISSIONS.find((m) => m.id === missionId);
       if (!mission || !currentUser?.uid) return;
 
