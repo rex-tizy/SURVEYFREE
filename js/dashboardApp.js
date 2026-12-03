@@ -8,6 +8,7 @@ import {
   getDailyCycleDay,
   hasCompletedAnySurvey,
   subscribeUserRealtime,
+  subscribePointHistory,
   applyReferralCode,
   getReferralCode,
   claimDailyBonus,
@@ -20,6 +21,7 @@ const TARGET_WD = 100000;
 
 let currentUser = null;
 let unsubscribeUser = null;
+let unsubscribeHistory = null;
 let withdrawController = null;
 let completedMissionIds = new Set();
 
@@ -59,6 +61,56 @@ function formatRemainingTime(ms = 0) {
   const mins = totalMinutes % 60;
   if (hours > 0) return `${hours} jam ${mins} menit`;
   return `${mins} menit`;
+}
+
+function formatHistoryTime(val) {
+  if (!val) return "Baru saja";
+  const ms = typeof val.toMillis === "function"
+    ? val.toMillis()
+    : typeof val.seconds === "number"
+      ? val.seconds * 1000
+      : typeof val === "number"
+        ? val
+        : Date.parse(val);
+  if (!ms || Number.isNaN(ms)) return "Baru saja";
+  return new Date(ms).toLocaleString("id-ID", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
+function renderPointHistory(items = []) {
+  const listEl = document.getElementById("pointHistoryList");
+  if (!listEl) return;
+
+  if (!items.length) {
+    listEl.innerHTML = `<p class="text-xs text-slate-500">Belum ada riwayat poin.</p>`;
+    return;
+  }
+
+  listEl.innerHTML = items.slice(0, 15).map((item) => {
+    const amt = Number(item.amount) || 0;
+    const isPlus = amt >= 0;
+    const signText = isPlus ? `+${formatRupiah(amt)}` : `-${formatRupiah(Math.abs(amt))}`;
+    const badgeClass = isPlus
+      ? "text-emerald-700 bg-emerald-50 border-emerald-200"
+      : "text-rose-700 bg-rose-50 border-rose-200";
+
+    return `
+      <div class="p-3 rounded-2xl bg-skypale/60 border border-skysoft/70 flex items-center justify-between gap-2.5">
+        <div class="min-w-0">
+          <div class="text-xs font-bold text-slate-900 truncate">${item.title || "Aktivitas Poin"}</div>
+          ${item.note ? `<div class="text-[11px] text-slate-500 truncate mt-0.5">${item.note}</div>` : ""}
+          <div class="text-[10px] text-slate-400 mt-0.5">${formatHistoryTime(item.created_at)}</div>
+        </div>
+        <span class="px-2.5 py-1 rounded-xl text-xs font-extrabold border shrink-0 ${badgeClass}">
+          ${signText}
+        </span>
+      </div>
+    `;
+  }).join("");
 }
 
 function applyLocalRewardIfOffline(amount) {
@@ -448,6 +500,10 @@ document.getElementById("btnLogout")?.addEventListener("click", () => {
     unsubscribeUser();
     unsubscribeUser = null;
   }
+  if (typeof unsubscribeHistory === "function") {
+    unsubscribeHistory();
+    unsubscribeHistory = null;
+  }
   logoutUser();
 });
 
@@ -481,7 +537,7 @@ document.getElementById("btnApplyReferral")?.addEventListener("click", async () 
     const res = await applyReferralCode(currentUser.uid, rawCode);
     if (res.applied) {
       if (input) input.value = "";
-      showReferralMsg("Kode berhasil terhubung! Temanmu akan mendapat 10% bonus saat kamu menarik dana.", "success");
+      showReferralMsg("Kode berhasil terhubung! Temanmu akan mendapat 10% bonus saat penarikanmu disetujui admin.", "success");
       showDashAlert("Kode referral berhasil dipakai!", "success");
     } else {
       showReferralMsg(res.reason || "Kode referral tidak dapat digunakan.", "error");
@@ -584,10 +640,18 @@ watchSession((userData) => {
   if (typeof unsubscribeUser === "function") {
     unsubscribeUser();
   }
+  if (typeof unsubscribeHistory === "function") {
+    unsubscribeHistory();
+  }
+
   if (normalized.uid && isFirebaseConfigured) {
     unsubscribeUser = subscribeUserRealtime(normalized.uid, (liveData) => {
       updateUserUI(liveData);
       withdrawController?.syncUser(liveData);
+    });
+
+    unsubscribeHistory = subscribePointHistory(normalized.uid, (rows) => {
+      renderPointHistory(rows);
     });
   }
 
