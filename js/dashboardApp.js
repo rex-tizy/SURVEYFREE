@@ -1,6 +1,12 @@
 import { watchSession, logoutUser } from "./auth.js";
 import { initWithdrawSection, renderWithdrawProgress, formatRupiah } from "./withdraw.js";
 import { getActiveSurveyProviders, buildProviderLaunchUrl } from "./surveyProviders.js";
+import {
+  shareReferralInvite,
+  computeWeeklyMilestone,
+  buildCommunityHighlightRows,
+  renderCommunityLeaderboard
+} from "./engagement.js";
 import { isFirebaseConfigured } from "./firebaseConfig.js";
 import { APP_CONFIG } from "./config.js";
 import {
@@ -83,6 +89,20 @@ function formatHistoryTime(val) {
     hour: "2-digit",
     minute: "2-digit"
   });
+}
+
+function syncEngagementWidgets() {
+  const milestone = computeWeeklyMilestone(completedMissionIds, currentUser || {});
+  const bar = document.getElementById("weeklyMilestoneBar");
+  const countText = document.getElementById("weeklyMilestoneCount");
+  const descText = document.getElementById("weeklyMilestoneDesc");
+
+  if (bar) bar.style.width = `${milestone.pct}%`;
+  if (countText) countText.textContent = `${milestone.score}/${milestone.maxScore} langkah`;
+  if (descText) descText.textContent = milestone.statusLabel;
+
+  const boardRows = buildCommunityHighlightRows(currentUser || {}, formatRupiah);
+  renderCommunityLeaderboard(boardRows);
 }
 
 function renderPointHistory(items = []) {
@@ -274,6 +294,7 @@ document.getElementById("profileSurveyForm")?.addEventListener("submit", async (
       renderMissionsList();
       renderProviderHub();
       syncDailyBonusUI();
+      syncEngagementWidgets();
       toggleProfileSurveyCard(false);
       showDashAlert("Data survei profil berhasil diperbarui di database.", "success");
       return;
@@ -298,6 +319,7 @@ document.getElementById("profileSurveyForm")?.addEventListener("submit", async (
     renderMissionsList();
     renderProviderHub();
     syncDailyBonusUI();
+    syncEngagementWidgets();
     toggleProfileSurveyCard(false);
   } catch (err) {
     showDashAlert(`Gagal menyimpan survei profil: ${err?.code || err?.message}`, "error");
@@ -534,6 +556,7 @@ function renderMissionsList() {
           renderMissionsList();
           renderProviderHub();
           syncDailyBonusUI();
+          syncEngagementWidgets();
           showDashAlert("Misi ini sudah pernah diklaim sebelumnya.", "info");
           return;
         }
@@ -546,6 +569,7 @@ function renderMissionsList() {
         renderMissionsList();
         renderProviderHub();
         syncDailyBonusUI();
+        syncEngagementWidgets();
         showDashAlert(`Misi selesai! Bonus ${formatRupiah(res.reward)} masuk ke saldo.`, "success");
       } catch (err) {
         btn.disabled = false;
@@ -567,6 +591,7 @@ async function refreshMissionsState(uid) {
   renderMissionsList();
   renderProviderHub();
   syncDailyBonusUI();
+  syncEngagementWidgets();
 }
 
 function updateUserUI(userData) {
@@ -610,10 +635,12 @@ function updateUserUI(userData) {
   }
 
   syncDailyBonusUI();
+  syncEngagementWidgets();
 }
 
 renderRewardLabels();
 renderProviderHub();
+syncEngagementWidgets();
 
 document.getElementById("btnLogout")?.addEventListener("click", () => {
   if (typeof unsubscribeUser === "function") {
@@ -629,12 +656,7 @@ document.getElementById("btnLogout")?.addEventListener("click", () => {
 
 document.getElementById("btnCopyReferral")?.addEventListener("click", async () => {
   const code = document.getElementById("referralCodeBox")?.textContent?.trim() || "";
-  try {
-    await navigator.clipboard.writeText(code);
-    showDashAlert(`Kode undangan ${code} disalin.`, "success");
-  } catch {
-    showDashAlert(`Kode undangan kamu: ${code}`, "info");
-  }
+  await shareReferralInvite(code, (msg, type) => showDashAlert(msg, type));
 });
 
 document.getElementById("btnApplyReferral")?.addEventListener("click", async () => {
@@ -681,6 +703,7 @@ document.getElementById("btnStartSurvey")?.addEventListener("click", async () =>
       syncSurveyButtonState();
       renderProviderHub();
       syncDailyBonusUI();
+      syncEngagementWidgets();
       showDashAlert("Survei unggulan ini sudah kamu klaim sebelumnya.", "info");
       return;
     }
@@ -701,6 +724,7 @@ document.getElementById("btnStartSurvey")?.addEventListener("click", async () =>
     syncSurveyButtonState();
     renderProviderHub();
     syncDailyBonusUI();
+    syncEngagementWidgets();
   } catch (err) {
     syncSurveyButtonState();
     showDashAlert(`Gagal menyelesaikan survei: ${err?.code || err?.message}`, "error");
@@ -746,6 +770,7 @@ document.getElementById("btnClaimDaily")?.addEventListener("click", async () => 
     } else if (res.nextStreak) {
       currentUser = { ...(currentUser || {}), daily_streak: res.nextStreak };
       syncDailyBonusUI();
+      syncEngagementWidgets();
     }
 
     if (res.historyError) {
@@ -766,14 +791,6 @@ document.getElementById("btnExploreGame")?.addEventListener("click", async () =>
   if (!currentUser?.uid) return;
   await refreshMissionsState(currentUser.uid);
   showDashAlert("Daftar misi diperbarui.", "info");
-});
-
-document.getElementById("btnOpenPolicyModal")?.addEventListener("click", () => {
-  document.getElementById("policyModal")?.classList.remove("hidden");
-});
-
-document.getElementById("btnClosePolicyModal")?.addEventListener("click", () => {
-  document.getElementById("policyModal")?.classList.add("hidden");
 });
 
 watchSession((userData) => {
