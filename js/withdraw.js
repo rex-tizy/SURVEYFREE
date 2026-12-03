@@ -58,7 +58,7 @@ function statusBadge(status) {
 }
 
 export function renderWithdrawProgress(saldo) {
-  const current = Number(saldo) || 0;
+  const current = Math.max(0, Number(saldo) || 0);
   const remaining = Math.max(0, MIN_WITHDRAW - current);
   const pct = Math.min(100, Math.max(0, Math.round((current / MIN_WITHDRAW) * 100)));
 
@@ -127,8 +127,24 @@ export async function loadWithdrawHistory(uid) {
     .join("");
 }
 
+function extractSaldo(userObj) {
+  if (!userObj) return 0;
+  if (typeof userObj.saldo === "number" && Number.isFinite(userObj.saldo)) {
+    return Math.max(0, userObj.saldo);
+  }
+  if (typeof userObj.poin === "number" && Number.isFinite(userObj.poin)) {
+    return Math.max(0, userObj.poin);
+  }
+  const numSaldo = Number(userObj.saldo);
+  if (Number.isFinite(numSaldo) && userObj.saldo !== undefined && userObj.saldo !== "") {
+    return Math.max(0, numSaldo);
+  }
+  const numPoin = Number(userObj.poin);
+  return Number.isFinite(numPoin) ? Math.max(0, numPoin) : 0;
+}
+
 export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
-  const activeUser = isFirebaseConfigured
+  let activeUser = isFirebaseConfigured
     ? { ...(userData || {}), uid: userData?.uid || auth.currentUser?.uid || "" }
     : (userData || getDemoUser() || {});
 
@@ -147,7 +163,7 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
     });
   });
 
-  const initialSaldo = Number(activeUser.saldo ?? activeUser.poin ?? 0);
+  const initialSaldo = extractSaldo(activeUser);
   renderWithdrawProgress(initialSaldo);
   if (activeUser.uid) {
     loadWithdrawHistory(activeUser.uid);
@@ -156,7 +172,9 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
   const form = document.getElementById("withdrawForm");
   if (!form) {
     showMessage(onNotify, "Form penarikan (#withdrawForm) tidak ditemukan di halaman.", "error");
-    return;
+    return {
+      syncUser: () => {}
+    };
   }
 
   const submitBtn = form.querySelector('button[type="submit"]');
@@ -168,7 +186,7 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
     if (isSubmitting) return;
 
     const fbUser = isFirebaseConfigured ? auth.currentUser : null;
-    const currentUser = isFirebaseConfigured
+    const latestUser = isFirebaseConfigured
       ? {
           ...activeUser,
           uid: activeUser.uid || fbUser?.uid || "",
@@ -177,7 +195,7 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
         }
       : (getDemoUser() || activeUser || {});
 
-    const uid = currentUser.uid || (isFirebaseConfigured ? fbUser?.uid : getDemoUser()?.uid) || "";
+    const uid = latestUser.uid || (isFirebaseConfigured ? fbUser?.uid : getDemoUser()?.uid) || "";
     if (!uid) {
       showMessage(onNotify, "Sesi pengguna tidak ditemukan. Silakan login ulang.", "error");
       return;
@@ -188,15 +206,7 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
     const amount = Math.floor(Number(amountInput?.value || 0));
     const target = String(targetInput?.value || "").trim();
 
-    const saldoCandidates = [
-      Number(currentUser?.saldo),
-      Number(currentUser?.poin),
-      Number(activeUser?.saldo),
-      Number(activeUser?.poin),
-      initialSaldo
-    ].filter((n) => Number.isFinite(n) && n > 0);
-
-    const currentSaldo = saldoCandidates.length ? Math.max(...saldoCandidates) : 0;
+    const currentSaldo = extractSaldo(latestUser);
 
     if (!amount || amount < MIN_WITHDRAW) {
       showMessage(onNotify, `Minimal penarikan adalah ${formatRupiah(MIN_WITHDRAW)}.`, "error");
@@ -221,14 +231,15 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
     try {
       if (!isFirebaseConfigured) {
         const nextSaldo = currentSaldo - amount;
-        const nextTotalWd = (Number(currentUser.total_wd) || 0) + amount;
+        const nextTotalWd = (Number(latestUser.total_wd) || 0) + amount;
         const updated = {
-          ...currentUser,
+          ...latestUser,
           uid,
           saldo: nextSaldo,
           poin: nextSaldo,
           total_wd: nextTotalWd
         };
+        activeUser = updated;
         setDemoUser(updated);
         saveDemoWithdrawal({
           id: "demo-" + Date.now(),
@@ -242,8 +253,8 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
           created_at: Date.now()
         });
         form.reset();
-        if (typeof onBalanceUpdated === "function") onBalanceUpdated(updated);
         renderWithdrawProgress(nextSaldo);
+        if (typeof onBalanceUpdated === "function") onBalanceUpdated(updated);
         await loadWithdrawHistory(uid);
         showMessage(onNotify, "Pengajuan tarik dana tersimpan dengan status pending.", "success");
         return;
@@ -251,8 +262,8 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
 
       await addDoc(collection(db, "withdrawals"), {
         uid,
-        nama: currentUser.nama || "",
-        email: currentUser.email || "",
+        nama: latestUser.nama || "",
+        email: latestUser.email || "",
         metode: selectedMethod,
         tujuan: target,
         nominal: amount,
@@ -272,18 +283,19 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
         { merge: true }
       );
 
-      const nextSaldo = currentSaldo - amount;
+      const nextSaldo = Math.max(0, currentSaldo - amount);
       const updated = {
-        ...currentUser,
+        ...latestUser,
         uid,
         saldo: nextSaldo,
         poin: nextSaldo,
-        total_wd: (Number(currentUser.total_wd) || 0) + amount
+        total_wd: (Number(latestUser.total_wd) || 0) + amount
       };
+      activeUser = updated;
 
       form.reset();
-      if (typeof onBalanceUpdated === "function") onBalanceUpdated(updated);
       renderWithdrawProgress(nextSaldo);
+      if (typeof onBalanceUpdated === "function") onBalanceUpdated(updated);
       await loadWithdrawHistory(uid);
       showMessage(onNotify, "Pengajuan tarik dana berhasil dikirim (status: pending).", "success");
     } catch (err) {
@@ -309,4 +321,12 @@ export function initWithdrawSection(userData, onBalanceUpdated, onNotify) {
       }
     });
   }
+
+  return {
+    syncUser(nextUserData) {
+      if (!nextUserData) return;
+      activeUser = { ...activeUser, ...nextUserData };
+      renderWithdrawProgress(extractSaldo(activeUser));
+    }
+  };
 }
