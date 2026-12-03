@@ -1,23 +1,57 @@
-import { SURVEY_PROVIDERS } from "./config.js";
+import { APP_CONFIG, SURVEY_PROVIDERS, buildProviderUrl } from "./config.js";
 
-export function getActiveSurveyProviders(customProviders = SURVEY_PROVIDERS) {
-  return (customProviders || []).filter((p) => Boolean(p && p.enabled));
+export function getSurveyProviders(uid = "") {
+  const cleanUid = String(uid || "").trim();
+
+  return SURVEY_PROVIDERS.map((provider) => {
+    const launchUrl = cleanUid ? buildProviderUrl(provider, cleanUid) : "";
+    const isReady = Boolean(provider.enabled && launchUrl);
+
+    return {
+      ...provider,
+      launchUrl,
+      isReady,
+      postbackEndpoint: APP_CONFIG.postbackEndpoint
+    };
+  });
 }
 
-export function buildProviderLaunchUrl(provider, user = {}) {
-  const template = String(provider?.urlTemplate || "").trim();
-  if (!template) return "";
+export function openSurveyProvider(providerId, uid = "", target = "_blank") {
+  const cleanUid = String(uid || "").trim();
+  const provider = SURVEY_PROVIDERS.find((item) => item.id === providerId);
 
-  const uid = encodeURIComponent(String(user?.uid || "").trim());
-  const email = encodeURIComponent(String(user?.email || "").trim());
-  const name = encodeURIComponent(String(user?.nama || "Member").trim());
+  if (!provider) {
+    return {
+      ok: false,
+      reason: "provider_not_found",
+      message: "Penyedia survei tidak ditemukan."
+    };
+  }
 
-  if (!uid) return "";
+  if (!cleanUid) {
+    return {
+      ok: false,
+      reason: "missing_uid",
+      message: "Silakan masuk ke akun terlebih dahulu sebelum membuka survei."
+    };
+  }
 
-  return template
-    .replace(/\{uid\}/g, uid)
-    .replace(/\{user_id\}/g, uid)
-    .replace(/\{email\}/g, email)
-    .replace(/\{name\}/g, name)
-    .replace(/\{username\}/g, name);
+  const launchUrl = buildProviderUrl(provider, cleanUid);
+  if (!provider.enabled || !launchUrl) {
+    return {
+      ok: false,
+      reason: "not_enabled",
+      message: `${provider.name} belum diaktifkan atau tautan penyedia belum diatur.`
+    };
+  }
+
+  if (typeof window !== "undefined") {
+    window.open(launchUrl, target, "noopener,noreferrer");
+  }
+
+  return {
+    ok: true,
+    providerId: provider.id,
+    url: launchUrl
+  };
 }
