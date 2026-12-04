@@ -23,11 +23,13 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+          npx -y @capacitor/assets generate --android
       - run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../SurveyPoin.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: SurveyPoin-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: SurveyPoin
+          path: SurveyPoin.apk
