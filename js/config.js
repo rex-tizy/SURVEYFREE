@@ -10,17 +10,16 @@ export const APP_CONFIG = {
 
 export const SURVEY_PROVIDERS = [
   {
-    id: "cpx-research",
-    name: "CPX Research",
-    badge: "Rekomendasi",
-    description: "Survei riset pasar global dengan bayaran tinggi dan konfirmasi postback otomatis.",
-    estimatedReward: "Rp2.000 – Rp25.000",
-    estimatedTime: "5–15 menit",
+    id: "theoremreach",
+    name: "TheoremReach Surveys",
+    badge: "Aktif",
+    description: "Survei singkat ramah mobile dengan estimasi waktu dan reward yang jelas.",
+    estimatedReward: "Rp1.500 – Rp20.000",
+    estimatedTime: "3–10 menit",
     openMode: "modal",
-    enabled: false,
-    appId: "",
-    urlTemplate:
-      "https://offers.cpx-research.com/index.php?app_id={appId}&ext_user_id={uid}&username={displayName}&email={email}"
+    enabled: true,
+    appId: "e1f857cd4f3c4a04062f27972f5a",
+    urlTemplate: "https://theoremreach.com/respondent_entry/direct?api_key={appId}&user_id={uid}"
   },
   {
     id: "bitlabs",
@@ -35,16 +34,17 @@ export const SURVEY_PROVIDERS = [
     urlTemplate: "https://web.bitlabs.ai/?token={appId}&uid={uid}"
   },
   {
-    id: "custom-offerwall",
-    name: "Mitra Survei Tambahan",
-    badge: "Ekstra",
-    description: "Slot penyedia survei atau offerwall kustom (TheoremReach, ayeT-Studios, Pollfish, dll).",
-    estimatedReward: "Rp1.500 – Rp15.000",
-    estimatedTime: "3–10 menit",
-    openMode: "tab",
+    id: "cpx-research",
+    name: "CPX Research",
+    badge: "Rekomendasi",
+    description: "Survei riset pasar global dengan bayaran tinggi dan konfirmasi postback otomatis.",
+    estimatedReward: "Rp2.000 – Rp25.000",
+    estimatedTime: "5–15 menit",
+    openMode: "modal",
     enabled: false,
     appId: "",
-    urlTemplate: ""
+    urlTemplate:
+      "https://offers.cpx-research.com/index.php?app_id={appId}&ext_user_id={uid}&username={displayName}&email={email}"
   }
 ];
 
