@@ -8,28 +8,18 @@ export const APP_CONFIG = {
   postbackEndpoint: "/api/survey-postback"
 };
 
-/**
- * Daftar penyedia survei eksternal (Offerwall / Survey Router).
- * Untuk mengaktifkan penyedia:
- * 1. Daftar sebagai Publisher di dashboard penyedia (CPX Research / BitLabs / dll).
- * 2. Masukkan App ID / Token dari dashboard penyedia ke field `appId`.
- * 3. Ubah `enabled: false` menjadi `enabled: true`.
- * 4. Pasang Postback URL di dashboard penyedia ke:
- *    https://DOMAIN-KAMU.vercel.app/api/survey-postback?... (lihat README.md).
- */
 export const SURVEY_PROVIDERS = [
   {
-    id: "cpx-research",
-    name: "CPX Research",
-    badge: "Rekomendasi",
-    description: "Survei riset pasar global dengan bayaran tinggi dan konfirmasi postback otomatis.",
-    estimatedReward: "Rp2.000 – Rp25.000",
-    estimatedTime: "5–15 menit",
+    id: "theoremreach",
+    name: "TheoremReach Surveys",
+    badge: "Aktif",
+    description: "Survei singkat ramah mobile dengan estimasi waktu dan reward yang jelas.",
+    estimatedReward: "Rp1.500 – Rp20.000",
+    estimatedTime: "3–10 menit",
     openMode: "modal",
-    enabled: false,
-    appId: "", // Isi dengan App ID dari dashboard CPX Research
-    urlTemplate:
-      "https://offers.cpx-research.com/index.php?app_id={appId}&ext_user_id={uid}&username={displayName}&email={email}"
+    enabled: true,
+    appId: "e1f857cd4f3c4a04062f27972f5a",
+    urlTemplate: "https://theoremreach.com/respondent_entry/direct?api_key={appId}&user_id={uid}"
   },
   {
     id: "bitlabs",
@@ -39,23 +29,22 @@ export const SURVEY_PROVIDERS = [
     estimatedReward: "Rp1.500 – Rp20.000",
     estimatedTime: "3–12 menit",
     openMode: "modal",
-    enabled: false,
-    appId: "", // Isi dengan App Token dari dashboard BitLabs
+    enabled: true,
+    appId: "83a49ee3-a466-46a9-a50f-277526bcdb5b",
     urlTemplate: "https://web.bitlabs.ai/?token={appId}&uid={uid}"
   },
   {
-    id: "custom-offerwall",
-    name: "Mitra Survei Tambahan",
-    badge: "Ekstra",
-    description: "Slot penyedia survei atau offerwall kustom (TheoremReach, ayeT-Studios, Pollfish, dll).",
-    estimatedReward: "Rp1.500 – Rp15.000",
-    estimatedTime: "3–10 menit",
-    openMode: "tab",
+    id: "cpx-research",
+    name: "CPX Research",
+    badge: "Rekomendasi",
+    description: "Survei riset pasar global dengan bayaran tinggi dan konfirmasi postback otomatis.",
+    estimatedReward: "Rp2.000 – Rp25.000",
+    estimatedTime: "5–15 menit",
+    openMode: "modal",
     enabled: false,
     appId: "",
-    urlTemplate: ""
-    // Contoh format:
-    // urlTemplate: "https://contoh-penyedia.com/offerwall?app_id={appId}&uid={uid}"
+    urlTemplate:
+      "https://offers.cpx-research.com/index.php?app_id={appId}&ext_user_id={uid}&username={displayName}&email={email}"
   }
 ];
 
