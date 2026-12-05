@@ -10,6 +10,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
 import { auth, db } from "./firebaseConfig.js";
+import { APP_CONFIG } from "./config.js";
 
 function escapeHtml(value = "") {
   return String(value)
@@ -44,6 +45,7 @@ export async function approveWithdraw({ withdrawId, adminUid, note = "" }) {
 
   const withdrawRef = doc(db, "withdrawals", cleanWithdrawId);
   const txRef = doc(db, "transactions", `wd_${cleanWithdrawId}`);
+  const commissionRate = Number(APP_CONFIG.referralCommissionRate || 0.1);
 
   try {
     await runTransaction(db, async (transaction) => {
@@ -62,13 +64,46 @@ export async function approveWithdraw({ withdrawId, adminUid, note = "" }) {
       const userRef = doc(db, "users", targetUid);
       const userSnap = await transaction.get(userRef);
 
+      const userData = userSnap.exists() ? userSnap.data() || {} : {};
+      const referrerUid = String(userData.referredBy || "").trim();
+      const commissionAmount = Math.floor(amount * commissionRate);
+
+      let refSnap = null;
+      let refUserRef = null;
+      if (referrerUid && referrerUid !== targetUid && commissionAmount > 0) {
+        refUserRef = doc(db, "users", referrerUid);
+        refSnap = await transaction.get(refUserRef);
+      }
+
       const cleanNote = String(note || "").trim() || "Disetujui oleh admin";
 
       if (userSnap.exists()) {
-        const currentWithdrawn = Number(userSnap.data()?.totalWithdrawn || 0);
+        const currentWithdrawn = Number(userData.totalWithdrawn || 0);
         transaction.update(userRef, {
           totalWithdrawn: currentWithdrawn + amount,
           updatedAt: serverTimestamp()
+        });
+      }
+
+      if (refSnap && refSnap.exists() && refUserRef) {
+        const refData = refSnap.data() || {};
+        transaction.update(refUserRef, {
+          points: Number(refData.points || 0) + commissionAmount,
+          balance: Number(refData.balance || 0) + commissionAmount,
+          updatedAt: serverTimestamp()
+        });
+
+        const refTxRef = doc(db, "transactions", `ref_wd_${cleanWithdrawId}`);
+        transaction.set(refTxRef, {
+          txId: `ref_wd_${cleanWithdrawId}`,
+          uid: referrerUid,
+          type: "referral_commission",
+          title: `Komisi Referral 10% Penarikan ${userData.displayName || targetUid}`,
+          amount: commissionAmount,
+          pointsDelta: commissionAmount,
+          balanceDelta: commissionAmount,
+          withdrawId: cleanWithdrawId,
+          createdAt: serverTimestamp()
         });
       }
 
